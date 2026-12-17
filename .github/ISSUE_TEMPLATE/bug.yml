@@ -1,0 +1,44 @@
+name: Bug report
+description: Something in Quartermaster doesn't work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: For security problems, don't open an issue. Use the private reporting link under "Security" instead. Never paste a Detail's value, a token or your config.json here.
+  - type: input
+    id: version
+    attributes:
+      label: Quartermaster version
+      description: The release, or the commit you installed from.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Host OS and Python version
+      description: For example, Debian 12 LXC, Python 3.12.
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent and MCP client
+      description: Which agent framework, and its version.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Relevant log lines
+      description: From /var/log/quartermaster.log or journalctl. The log never holds values, but check before pasting.
+      render: text

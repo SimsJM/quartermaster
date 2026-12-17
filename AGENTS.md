@@ -1,0 +1,18 @@
+# Agent notes
+
+## Naming
+
+The product is called **Quartermaster**. Use the terms in `GLOSSARY.md` and avoid the words it lists under _Avoid_.
+
+## Rules that must hold
+
+- `quartermaster.py` stays one file. Tests: `python -I quartermaster.py --test`, `python -I tests/test_e2e.py quartermaster.py`, `python -I tests/test_ui.py quartermaster.py`. All three must pass.
+- A value is never logged, put in HTML, returned by `list_details` or `ls`, or put in an error message.
+- Only a tap on Quartermaster's own Telegram bot, from `notify.chat_id`, on a request id made by `approve()`, releases a Tap Detail. Never add another way.
+- Cards are never returned by `get_detail` or `/fill`, and never matched by `/redact`.
+- The web page has no JavaScript and no external files; icons are inline SVG.
+- Design decisions go in `docs/adr/` (next free number, from `_template.md`); user-visible changes go under "Unreleased" in `CHANGELOG.md`.
+
+## Design
+
+The web page's look is described in `docs/design.md`: a 15 px system font, hairline borders, one column, a dark green accent (`#17603d`, `#2b7a52` in dark mode), colour only for the primary action, focus and Tap. The logo is the Q-tick in `docs/img/`.

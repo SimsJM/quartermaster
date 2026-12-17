@@ -1,0 +1,21 @@
+# Changelog
+
+All notable changes to Quartermaster are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Quartermaster uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-17
+
+First public release. Quartermaster has run for its author's own assistant since 2026-12-15.
+
+### Added
+
+- An MCP server over HTTPS with two tools, `list_details` and `get_detail(name, purpose)`, for any agent with a token, from listed addresses only.
+- Details at two Levels: **Open** (given at once, logged) and **Tap** (released only after the owner taps Approve).
+- Approval on Quartermaster's own Telegram bot: only the owner's account, on a random single-use request, within 2 minutes. No answer means no. Every outcome is logged. ([ADR-008](docs/adr/ADR-008-approval-on-quartermasters-own-bot.md))
+- Placeholders: `POST /fill` and `POST /redact` behind a separate fill token, for sending tools. Fill is all or nothing, and a Tap fill names the recipients in the approval. ([ADR-006](docs/adr/ADR-006-placeholders-filled-at-the-point-of-sending.md))
+- Kinds of Detail: card (Luhn-checked, always Tap, never given to an agent), passport, driving licence, address and free text, with expiry warnings.
+- A write-only web page: add, replace, change Level, delete. No JavaScript, no external files, a strict Content Security Policy, light and dark. Password with lockout; a reset code sent by the bot.
+- `details.json` encrypted with AES-GCM, the key in its own file. ([ADR-007](docs/adr/ADR-007-details-encrypted-at-rest-key-on-the-same-container.md))
+- A command line: `set`, `rm`, `ls`, `token`, `password`, `ui-cert`, `encrypt`, `--test`.
+- `deploy/setup.sh`: an idempotent install on Debian or Ubuntu with a pinned virtualenv, certificates, nftables rules and two systemd services.

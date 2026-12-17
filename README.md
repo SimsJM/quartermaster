@@ -1,0 +1,240 @@
+<p align="center">
+  <img src="docs/img/logo-mark.svg" alt="" width="72" height="72">
+</p>
+
+<h1 align="center">Quartermaster</h1>
+
+<p align="center"><strong>Your agents ask. You approve. They never hold the secret.</strong></p>
+
+<p align="center">
+  <a href="https://github.com/SimsJM/quartermaster/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/SimsJM/quartermaster/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-blue"></a>
+  <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-blue">
+  <img alt="MCP 2026-07-28" src="https://img.shields.io/badge/MCP-2026--07--28-blue">
+  <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-orange">
+</p>
+
+Quartermaster is a small, self-hosted vault for the personal data your AI agents need but shouldn't keep: a passport number, a driving licence, an address, a number plate, a payment card. It runs on its own host, apart from the agents. An agent asks for a **Detail** by name over [MCP](https://modelcontextprotocol.io). An **Open** Detail is given at once. A **Tap** Detail is released only after you tap **Approve** on a message from Quartermaster's own Telegram bot. The agent's chat can't approve anything. Every request and decision is logged, never the value.
+
+Better still, an agent doesn't need to see a value at all. It writes a **Placeholder** such as `{{passport.number}}` in a draft, and the agent's sending tool asks Quartermaster to fill it in at the moment the message leaves, after you approve. Mail the agent reads back comes through **Redact**, so a sent copy or a quoted reply shows the Placeholder again, not the value.
+
+<p align="center">
+  <img src="docs/img/details-light.png" alt="The web page: five Details (a driving licence, an address, a passport, a number plate and a card), each with its Level, and the Add form below. No value is ever shown." width="760">
+</p>
+
+> **Status: alpha.** Quartermaster runs every day for its author's own assistant, with one person and one or two agents. It has not had an independent security review. Read [SECURITY.md](SECURITY.md), including its known limits, before you put anything real in it.
+
+## Contents
+
+- [Why](#why)
+- [Features](#features)
+- [How it works](#how-it-works)
+- [Requirements](#requirements)
+- [Install](#install)
+- [Set up the Telegram bot](#set-up-the-telegram-bot)
+- [Add Details](#add-details)
+- [Connect an agent](#connect-an-agent)
+- [Placeholders for sending tools](#placeholders-for-sending-tools)
+- [Configuration](#configuration)
+- [Operations](#operations)
+- [Security](#security)
+- [Development](#development)
+- [Roadmap](#roadmap)
+- [Contributing](#contributing)
+- [Licence](#licence)
+
+## Why
+
+An assistant that books, buys and writes for you needs your details. Hand them over and they're everywhere: in the agent's memory and chat history, in the model provider's logs, in whatever the agent writes. Password managers built for agents protect API keys and logins, and they either inject a credential into a process or hand it to the agent. Neither fits a passport number that has to appear in an email to a hotel.
+
+Quartermaster keeps those details in one place that no agent holds, releases each one only when you say so, and lets agents use most of them without ever seeing them. See [the prior art](docs/prior-art.md) for how it compares with Bitwarden's Agent Access SDK, Infisical Agent Vault, Gatehouse and others.
+
+## Features
+
+- **Agents ask, never hold.** Quartermaster runs on its own host. Agents reach it over HTTPS with a per-agent token, from listed addresses only.
+- **Approval only you can give.** A Tap Detail is released only when you tap **Approve** on a message from Quartermaster's own Telegram bot, from your own account, for that request. Each request id is random, works once and expires after 2 minutes. No answer means no. See [ADR-008](docs/adr/ADR-008-approval-on-quartermasters-own-bot.md).
+- **The approval says who, what and why.** "Ada asks to see your passport. Ada says it's for: "booking form on example.com"." The purpose is quoted as the agent's claim, not presented as fact.
+- **Placeholders.** An agent writes `{{passport.number}}` and its sending tool fills it in after you approve, so the value never enters the model's context, chat history or provider. For a Tap Detail, the approval names the recipients. See [ADR-006](docs/adr/ADR-006-placeholders-filled-at-the-point-of-sending.md).
+- **Redact.** Text the agent is about to read (mail, for instance) comes back with stored values turned into their Placeholders, ignoring spaces, dashes and case.
+- **Cards never go to an agent.** A card is stored for paying and is never returned by `get_detail` or filled into a message.
+- **Kinds of Detail.** Card (number checked with Luhn, expiry, security code), passport, driving licence, address and free text, each checked as you type it, with expiry warnings.
+- **Write-only web page.** Add, replace, change Level or delete. A value goes in and never comes back out to a screen. No JavaScript, no external files, a strict Content Security Policy, light and dark.
+- **Encrypted at rest.** `details.json` is sealed with AES-GCM; the key lives in its own file. See [ADR-007](docs/adr/ADR-007-details-encrypted-at-rest-key-on-the-same-container.md).
+- **A log of everything, without values.** One JSON line per request, approval, refusal, fill and change.
+- **Small.** One Python file of about 1,200 lines, built on the official MCP SDK, Starlette, Uvicorn and `cryptography`.
+
+## How it works
+
+```mermaid
+sequenceDiagram
+    actor You
+    participant Agent as Agent (model)
+    participant Tool as Agent's sending tool
+    participant QM as Quartermaster
+    participant Bot as Quartermaster's Telegram bot
+
+    Agent->>Tool: draft "Passport: {{passport.number}}" to hotel@example.com
+    Tool->>QM: POST /fill (preview): which Details, which Levels?
+    QM-->>Tool: {{passport.number}} is Tap
+    Tool->>You: (in the agent's chat) Send this email? It will include {{passport.number}}
+    You->>Tool: Approve the email
+    Tool->>QM: POST /fill: texts, to=hotel@example.com
+    QM->>Bot: Ada wants to send your passport to hotel@example.com
+    Bot->>You: Approve / Deny
+    You->>Bot: Approve (only your account counts)
+    QM-->>Tool: the filled text
+    Tool->>Tool: send, then delete the draft
+    Note over Agent: The model only ever saw {{passport.number}}
+```
+
+An agent that truly needs to see a value calls `get_detail(name, purpose)` instead. For a Tap Detail the call waits for your tap on the bot, and the approval message warns that the value will stay in the agent's chat history.
+
+## Requirements
+
+- A dedicated Debian 12+ or Ubuntu 24.04+ host: an LXC container or a small VM. Quartermaster must not share a host with your agents.
+- Python 3.12+, `openssl` and `nftables` (the setup script installs them).
+- An agent that speaks MCP over streamable HTTP and can send a bearer token and pin a self-signed certificate.
+- A Telegram account and a bot of your own, for approvals.
+
+## Install
+
+On the Quartermaster host, as root:
+
+```bash
+git clone https://github.com/SimsJM/quartermaster.git /root/quartermaster-src
+cp /root/quartermaster-src/quartermaster.py /root/quartermaster-src/requirements.lock /root/
+sh /root/quartermaster-src/deploy/setup.sh <agent IP> <your subnet for the web page>
+# e.g. sh setup.sh 192.168.1.20 192.168.1.0/24
+```
+
+`setup.sh` is idempotent. It creates a virtualenv in `/opt/quartermaster` pinned to `requirements.lock`, installs the `quartermaster` command, makes a self-signed certificate for the tools port and the web page's own certificate, writes nftables rules (the tools port 8443 from the agent's IP only, the web page 8444 from your subnet only) and starts two systemd services: `quartermaster` (MCP and the Placeholder endpoints) and `quartermaster-ui` (the web page). Re-run it to update: it keeps the certificates, the Details and the config.
+
+Set the web page password, then open `https://<host>:8444`:
+
+```bash
+quartermaster password
+```
+
+## Set up the Telegram bot
+
+Tap Details are refused until the bot is set, because it is the only approval channel.
+
+1. In Telegram, message [@BotFather](https://t.me/BotFather), send `/newbot` and copy the token.
+2. Open your new bot and press **Start**, so it may message you.
+3. Find your numeric Telegram user id (for example with [@userinfobot](https://t.me/userinfobot)).
+4. Put both in `/etc/quartermaster/config.json` (root, mode 600):
+
+   ```json
+   "notify": {"bot_token": "123456:ABC…", "chat_id": "123456789"}
+   ```
+
+No restart is needed: Quartermaster reads the config on every request, and the approval listener picks up the bot within seconds. Only taps from that user id, in your own chat with the bot, count.
+
+## Add Details
+
+Use the web page, or the command line for a free-text Detail (the value is read from stdin and never echoed):
+
+```bash
+quartermaster set plate open          # type the value, then Ctrl-D
+quartermaster ls                      # names, Levels and safe summaries; never values
+quartermaster rm plate
+```
+
+Choose a **Level** per Detail: **Open** is given to an agent at once; **Tap** needs your approval each time. Cards are always Tap and are never given to an agent.
+
+## Connect an agent
+
+Mint a token for the agent and put it straight into the agent's environment; it's shown once and only its hash is stored. A new token for the same agent replaces the old one at once.
+
+```bash
+quartermaster token ada        # the agent's MCP token
+quartermaster token ada fill   # the fill token for its sending tool (see below)
+```
+
+Then point the agent's MCP client at the tools port, pinning the certificate from `/etc/quartermaster/cert.pem`:
+
+```yaml
+quartermaster:
+  url: https://192.168.1.30:8443/mcp
+  headers:
+    Authorization: "Bearer ${QUARTERMASTER_TOKEN}"
+  ssl_verify: /path/to/quartermaster-cert.pem
+```
+
+The agent gets two tools:
+
+| Tool | What it does |
+|---|---|
+| `list_details()` | Names, Levels, kinds and each Detail's Placeholders. Never values. |
+| `get_detail(name, purpose)` | One Detail's value into the conversation. `purpose` is required for a Tap Detail: what it's for and where it will go. Waits up to 2 minutes for your tap. Cards are refused. |
+
+To add an agent on another address, add its IP to `allow_from` in `config.json` and to the nftables rule (`setup.sh` writes the rule for one IP).
+
+## Placeholders for sending tools
+
+A sending tool is code you run alongside the agent (an email server, a form filler), not the model. It holds the agent's **fill token**, which works only on these two endpoints, while the MCP token can't use them. Keep the fill token out of anything the model can read.
+
+**`POST /fill`** with `{"texts": [...], "to": "...", "preview": true|false}`
+
+- `preview: true` checks every Placeholder and returns `{"details": [{"placeholder": "{{passport.number}}", "level": "tap"}, …]}` without filling or asking anything. Show this list, and the recipients, in your own approval step.
+- `preview: false` fills them all or none. If any is Tap, Quartermaster first asks you on the bot, naming `to`; the request waits for your answer. Returns `{"details": [...], "texts": [...]}`.
+- Refused (HTTP 400 with `{"error": …}`): an unknown Detail or field, a card, a missing `to`, or your Deny.
+
+**`POST /redact`** with `{"texts": [...]}` returns the same texts with any stored value turned back into its Placeholder. Values of fewer than 5 characters and cards are not matched.
+
+Placeholders are `{{name}}` for a free-text Detail and `{{name.field}}` for a structured one (`{{home-address}}` alone joins the fields). [docs/sending-tools.md](docs/sending-tools.md) has a worked example in Python.
+
+## Configuration
+
+`/etc/quartermaster/config.json`, root and mode 600. `setup.sh` writes the first version; tokens and the password are added by the commands above.
+
+| Key | Meaning |
+|---|---|
+| `host`, `port` | The address agents use, and the tools port (default 8443). |
+| `allow_from` | Agent IPs allowed on the tools port. |
+| `agents` | SHA-256 of each MCP token → agent name. |
+| `fillers` | SHA-256 of each fill token → agent name. |
+| `notify.bot_token`, `notify.chat_id` | Quartermaster's own Telegram bot, and your user id. |
+| `ui_port`, `ui_allow_from` | The web page's port (default 8444) and the subnets allowed to reach it. |
+| `ui.password`, `ui.session_key` | The web page's scrypt password hash and session key. |
+| `cert`, `key`, `ui_cert`, `ui_key` | Certificate paths. |
+
+Other files: `details.json` (the Details, AES-GCM sealed), `details.key` (its key), and the log `/var/log/quartermaster.log`.
+
+## Operations
+
+- **Update:** copy the new `quartermaster.py` and `requirements.lock` to `/root` and re-run `setup.sh` with the same arguments.
+- **Backups:** there are none by design. If you back the host up, keep `details.key` and `details.json` apart. Lose `details.key` and the Details are gone: re-enter them from your documents.
+- **The log:** `/var/log/quartermaster.log`, one JSON line per event: `listed`, `revealed`, `declined`, `approval` (approved, denied, expired, ignored), `filled`, `redacted`, `refused`, `set`, `removed`, `token`. It never holds a value; the code refuses to log one.
+- **Web page password:** `quartermaster password` sets it and ends every session. **Forgot password?** on the page sends a 6-digit code through the bot.
+- **The web page's certificate:** `quartermaster ui-cert` (run by setup) renews it within 30 days of expiry; trust it again on each device.
+
+## Security
+
+The threat model, what's protected, the known limits and how to report a problem are in [SECURITY.md](SECURITY.md). In short: Quartermaster is built against a prompt-injected agent and a compromised agent host. It is not built to resist root on its own host, and it trusts Telegram's account identity for approvals.
+
+## Development
+
+```bash
+git clone https://github.com/SimsJM/quartermaster.git && cd quartermaster
+python3 -m venv .venv && .venv/bin/pip install -r requirements.lock
+.venv/bin/python -I quartermaster.py --test               # self-test
+.venv/bin/python -I tests/test_e2e.py quartermaster.py    # MCP and Placeholders over real HTTPS
+.venv/bin/python -I tests/test_ui.py quartermaster.py     # the web page over real HTTPS
+```
+
+The two round-trip tests start the server in-process with a throwaway config and a self-signed certificate, and fake Telegram. They need `openssl` on `PATH`. CI runs all three on every push.
+
+Why it is built the way it is: [docs/adr/](docs/adr/). The words used in code and UI: [GLOSSARY.md](GLOSSARY.md).
+
+## Roadmap
+
+See [docs/ROADMAP.md](docs/ROADMAP.md). Next: a checkout handover, so an agent can take a guest checkout to the till and Quartermaster fills the address and card on the shop you approved, for the amount you approved.
+
+## Contributing
+
+Bug reports, fixes and docs are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem, don't open an issue: see [SECURITY.md](SECURITY.md).
+
+## Licence
+
+[MIT](LICENSE).

@@ -1,0 +1,52 @@
+# Security policy
+
+## Report a vulnerability
+
+Report security problems privately, not in a public issue. Use GitHub's private vulnerability reporting: open the repository's **Security** tab and choose **Report a vulnerability** (or go to <https://github.com/SimsJM/quartermaster/security/advisories/new>).
+
+Say what you found, how to reproduce it and which version it affects. You'll get a reply, and we'll agree a fix and a disclosure date with you.
+
+## Threat model
+
+Quartermaster is built for one person and a few agents on a home network.
+
+**Defended against:**
+
+- **A prompt-injected agent.** An email or web page tricks the agent into asking for a Detail, or into sending one somewhere. Tap Details need your tap on Quartermaster's own bot, and the approval names the agent, the Detail, the agent's stated purpose and, for a fill, the recipients. Cards are never given to an agent.
+- **A compromised agent host.** Something else running beside the agent reads its tokens or impersonates it. It can't approve: only a tap from your Telegram account, on a request id Quartermaster made, releases a Tap Detail. It gets Open Details, which you chose to make available without approval.
+- **A copied `details.json`.** It is sealed with AES-GCM; without `details.key` it is useless, and tampering is detected.
+- **Values leaking through output.** Values are never logged (the code refuses), never put in the web page's HTML, and never returned by `list_details` or `ls`.
+
+**Not defended against:**
+
+- **Root on the Quartermaster host,** or on the hypervisor under it. Root can read `details.key` and `details.json` together.
+- **A compromised Telegram account** or Telegram itself. Approvals trust Telegram's account identity.
+- **You approving something you didn't read.** There is no daily cap: every release is your own tap.
+
+## Known limits
+
+These are open, and listed so you can judge them. Fixes are on the [roadmap](docs/ROADMAP.md).
+
+- **Open Details have no approval at all.** Anything holding the agent's MCP token gets them. Make a Detail Open only if that's acceptable.
+- **A value given by `get_detail` stays where the agent puts it:** in its context, its chat history, its provider. Prefer Placeholders.
+- **The log is not tamper-evident.** It's a plain append-only file; root can edit it.
+- **No per-agent scoping.** Every agent with a token can see and ask for every Detail.
+- **No lease or kill switch.** Tokens don't expire; you revoke one by minting a new token for that agent.
+- **Redact matches plain and spaced forms only,** not base64 or URL-encoded copies, and not values under 5 characters. It never matches cards.
+- **Pending approvals live in memory.** A restart drops them, and they fail closed.
+- **The web page relies on your network** (`ui_allow_from`) plus a password. Put it behind a VPN such as Tailscale if your network isn't trusted ([ADR-005](docs/adr/ADR-005-front-door-not-device-certificates.md)).
+- **Self-signed certificates.** Agents must pin `cert.pem`; the web page's certificate must be trusted on each device.
+
+## In scope
+
+- Any way to get a Tap Detail, or any card field, without your tap on the bot.
+- Any way to make a value appear in the log, the web page, `list_details`, `ls` or an error message.
+- Using the MCP token on `/fill` or `/redact`, or the fill token on the MCP tools.
+- Bypassing the address allow-lists, the web page's login, its same-site checks or its lockout.
+- Reading or altering `details.json` without `details.key`.
+
+Out of scope: attacks that need root on the Quartermaster host, a compromised Telegram account, or vulnerabilities in the MCP SDK or Telegram themselves.
+
+## Supported versions
+
+Only the latest release gets security fixes.
