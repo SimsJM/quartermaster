@@ -26,7 +26,7 @@ Better still, an agent doesn't need to see a value at all. It writes a **Placeho
 
 ## Contents
 
-- [Why](#why)
+- [Why I built it](#why-i-built-it)
 - [Features](#features)
 - [How it works](#how-it-works)
 - [Requirements](#requirements)
@@ -43,11 +43,21 @@ Better still, an agent doesn't need to see a value at all. It writes a **Placeho
 - [Contributing](#contributing)
 - [Licence](#licence)
 
-## Why
+## Why I built it
 
-An assistant that books, buys and writes for you needs your details. Hand them over and they're everywhere: in the agent's memory and chat history, in the model provider's logs, in whatever the agent writes. Password managers built for agents protect API keys and logins, and they either inject a credential into a process or hand it to the agent. Neither fits a passport number that has to appear in an email to a hotel.
+I run a personal assistant agent, Ada. She reads my email, keeps my calendar and writes on my behalf. More and more of what I ask her to do needs a detail of mine: my passport number for a hotel booking, my number plate for a car park, my address for a delivery. Sooner or later I'll want her to buy things too. Today I ask an AI shopping assistant to find a gift, pick one of its options and pay at checkout myself. I'd like Ada to go all the way to paying, without me typing my card in and without her ever holding it.
 
-Quartermaster keeps those details in one place that no agent holds, releases each one only when you say so, and lets agents use most of them without ever seeing them. See [the prior art](docs/prior-art.md) for how it compares with Bitwarden's Agent Access SDK, Infisical Agent Vault, Gatehouse and others.
+The obvious fix was to give her the details, and I didn't like it. Anything an agent sees ends up in its chat history, its memory and the model provider's logs. Ada also reads email, and anyone in the world can write that. One well-crafted message could get her to read a value back out, or send it somewhere I'd never approve.
+
+So I wanted three things:
+
+- **The details live somewhere no agent lives.** Agents ask for a detail and never keep one.
+- **I approve, and only I can approve.** The tap has to come from me. Not from the agent, and not from anything else running on its host.
+- **Most of the time the agent never sees the value at all.** It writes `{{passport.number}}`, and the value is filled in at the moment the email leaves.
+
+I looked at what exists ([prior art](docs/prior-art.md)). Bitwarden's Agent Access SDK, Infisical Agent Vault, mcp-warden and similar tools protect API keys and logins: they inject a credential into a process or hand it to the agent. Tools for personal details hand the value to the model. None fit a passport number that has to appear in an email to a hotel, approved by a person the agent can't impersonate.
+
+So I built Quartermaster, for myself first. It's small on purpose: one Python file that you can read in an afternoon. The [decision records](docs/adr/) show how it got here, including where I got it wrong. The first version let the agent's own chat approve requests, and a critique showed that anything holding the agent's token could approve itself ([ADR-008](docs/adr/ADR-008-approval-on-quartermasters-own-bot.md)).
 
 ## Features
 
