@@ -24,7 +24,7 @@ in text the agent is about to read back into its placeholder. Both take the agen
 Files, all root and 600: /etc/quartermaster/config.json, details.json (AES-GCM, key in details.key: ADR-007);
 log /var/log/quartermaster.log (one JSON line per call, never a value).
 """
-import datetime, fcntl, getpass, hashlib, hmac, html, ipaddress, json, os, re, secrets, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
+import contextlib, datetime, fcntl, getpass, hashlib, hmac, html, ipaddress, json, os, re, secrets, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 
 ETC = os.environ.get("QUARTERMASTER_ETC", "/etc/quartermaster")
 CONFIG, DETAILS, LOCKED = f"{ETC}/config.json", f"{ETC}/details.json", f"{ETC}/locked"
@@ -99,6 +99,17 @@ def _open_sealed(path, data):
         return json.loads(AESGCM(_key(path)).decrypt(base64.b64decode(data["nonce"]), base64.b64decode(data["data"]), AAD))
     except InvalidTag:
         raise VaultError("details.json doesn't match details.key (wrong key, or the file was changed)") from None
+
+
+@contextlib.contextmanager
+def details_write():
+    """One load-change-save of details.json at a time: the web page and the command line both write it."""
+    fd = os.open(DETAILS + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
 
 
 def config():
@@ -205,6 +216,8 @@ def verify_log(witnessed=()):
         try:
             rec = json.loads(line)
         except ValueError:
+            if i == len(lines) and not line.rstrip().endswith(b"}"):
+                return False, f"line {i}, the last, is incomplete: a crash or a full disk while writing it, not an edit"
             return False, f"line {i} isn't a log line: it was changed"
         if "prev" in rec:
             first = first or i
@@ -223,15 +236,7 @@ def verify_log(witnessed=()):
                      else "; no witnessed heads given"))
 
 
-def check_reveal(cfg, name, agent):
-    """The stored entry, or VaultError before any prompt: unknown name."""
-    entry = load(DETAILS).get(name)
-    if entry is None:
-        raise VaultError(f"no detail called {name!r}; list_details shows the names")
-    return entry
-
-
-def clean_purpose(text):
+def clean_line(text):
     """Agent-supplied text shown in an approval and the log (the recipients of a fill): no control or direction
     characters, at most 120."""
     text = "".join(c for c in (text or "") if c.isprintable() and not ("\u202a" <= c <= "\u202e" or "\u2066" <= c <= "\u2069"))
@@ -274,7 +279,7 @@ def fill_texts(cfg, agent, texts, to, preview=False):
     details = [{"placeholder": "{{" + n + ("." + f if f else "") + "}}", "level": lv} for (n, f), lv in found.items()]
     if preview or not found:
         return {"details": details, **({} if preview else {"texts": texts})}
-    where = clean_purpose(to)
+    where = clean_line(to)
     who = agent.title()   # `to` is the sending tool's own claim: Quartermaster can't see where the text really goes
     if tap and not approve(cfg, f"{who} wants to fill in your {', '.join(tap)}.\n{who}'s sending tool says it goes to: {where}\n"
                                 f"{who} won't see the values.", agent=agent, name=",".join(tap), to=where):
@@ -439,11 +444,12 @@ def set_item(kind, name, fields, level="tap", by="ui", today=None):
             value[key] = check(fields.get(key, ""), today)
         except VaultError as e:
             raise VaultError(f"{label.split(' (')[0]} {e}")
-    d = load(DETAILS)
-    if name in d:
-        raise VaultError(f"{name} already exists. Delete it first to replace it")
-    d[name] = {"kind": kind, "level": level, "value": value}
-    save(DETAILS, d)
+    with details_write():
+        d = load(DETAILS)
+        if name in d:
+            raise VaultError(f"{name} already exists. Delete it first to replace it")
+        d[name] = {"kind": kind, "level": level, "value": value}
+        save(DETAILS, d)
     log("set", name=name, level=level, kind=kind, by=by)
 
 
@@ -624,8 +630,10 @@ def serve():
               "to use one, write its placeholder ({{name}} or {{name.field}}, list_details shows them) where it is needed, and it is "
               "filled in after the person approves, without you seeing it. Use the value for the task at hand only; never save it.")
     def get_detail(name: str, ctx: Context) -> dict:
-        agent, cfg = caller(ctx), config()
-        entry = check_reveal(cfg, name, agent)
+        agent = caller(ctx)
+        entry = load(DETAILS).get(name)
+        if entry is None:
+            raise VaultError(f"no detail called {name!r}; list_details shows the names")
         if entry.get("kind") == "card" or entry["level"] == "tap":   # never into a chat: placeholders only (ADR-010)
             log("refused", agent=agent, name=name, why="placeholder only")
             what = "a card" if entry.get("kind") == "card" else "a tap detail"
@@ -698,33 +706,34 @@ def set_detail(name, level, value=None, by="cli"):
         raise VaultError("names are lower case letters, digits and dashes, up to 40 (e.g. driving-licence)")
     if level not in ("open", "tap"):
         raise VaultError("level is open or tap")
-    d = load(DETAILS)
-    kind = d.get(name, {}).get("kind")
-    if kind == "card" and level != "tap":
-        raise VaultError("cards are always tap")
-    if kind and value is not None:
-        raise VaultError(f"a {TYPES[kind]['label'].lower()} can't be edited. Delete it and add it again to replace it")
-    if kind:   # structured: only the level changes
-        d[name]["level"] = level
-        save(DETAILS, d)
-        log("set", name=name, level=level, kind=kind, by=by)
-        return
-    if value is None:
-        if name not in d:
-            raise VaultError(f"no detail called {name!r}")
-        value = d[name]["value"]
-    if not value.strip():
-        raise VaultError("empty value; nothing saved")
-    d[name] = {"value": value.strip(), "level": level}
-    save(DETAILS, d)
-    log("set", name=name, level=level, by=by)
+    with details_write():
+        d = load(DETAILS)
+        kind = d.get(name, {}).get("kind")
+        if kind == "card" and level != "tap":
+            raise VaultError("cards are always tap")
+        if kind and value is not None:
+            raise VaultError(f"a {TYPES[kind]['label'].lower()} can't be edited. Delete it and add it again to replace it")
+        if kind:   # structured: only the level changes
+            d[name]["level"] = level
+            save(DETAILS, d)
+        else:
+            if value is None:
+                if name not in d:
+                    raise VaultError(f"no detail called {name!r}")
+                value = d[name]["value"]
+            if not value.strip():
+                raise VaultError("empty value; nothing saved")
+            d[name] = {"value": value.strip(), "level": level}
+            save(DETAILS, d)
+    log("set", name=name, level=level, **({"kind": kind} if kind else {}), by=by)
 
 
 def remove_detail(name, by="cli"):
-    d = load(DETAILS)
-    if d.pop(name, None) is None:
-        raise VaultError(f"no detail called {name!r}")
-    save(DETAILS, d)
+    with details_write():
+        d = load(DETAILS)
+        if d.pop(name, None) is None:
+            raise VaultError(f"no detail called {name!r}")
+        save(DETAILS, d)
     log("removed", name=name, by=by)
 
 
@@ -1220,12 +1229,6 @@ def selftest():
     assert agent_for(cfg, f"Bearer {token}") == "ada" and agent_for(cfg, f"Bearer x{token}") is None and agent_for(cfg, token) is None
     assert token not in open(CONFIG).read(), "only the hash is stored"
 
-    assert check_reveal(cfg, "plate", "ada")["level"] == "open"
-    try:
-        check_reveal(cfg, "nope", "ada")
-        raise AssertionError("unknown name must be refused before any prompt")
-    except VaultError:
-        pass
     import datetime as dt
     T = dt.date(2026, 12, 16)
     card = lambda **k: {"number": "4111 1111 1111 1111", "expiry": "8/2030", "cvv": "123", "postcode": "sw1a 1aa", "holder": "A Person", **k}
@@ -1263,10 +1266,9 @@ def selftest():
     assert expires_on("card", {"expiry": "12/30"}) == dt.date(2030, 12, 31) and expires_on("card", {"expiry": "02/28"}) == dt.date(2028, 2, 29)
     for k in ("passport2", "home"):
         remove_detail(k)
-    assert clean_purpose("£5\u202e at\n shop ") == "£5 at shop" and len(clean_purpose("x" * 500)) == 120
+    assert clean_line("£5\u202e at\n shop ") == "£5 at shop" and len(clean_line("x" * 500)) == 120
     assert "4111111111111111" not in log_text() and '"kind": "card"' in log_text()
     remove_detail("shop")
-    assert check_reveal(cfg, "passport", "ada") and check_reveal(cfg, "plate", "ada")
     try:
         notify(cfg, "x")
         raise AssertionError("no notice bot must mean no tap reveal")
@@ -1450,7 +1452,18 @@ def selftest():
         if name == "rewrite":
             assert verify_log()[0], "a rewrite passes the chain alone: that's why there's a witness"
     with open(LOG, "wb") as f:
+        f.write(good + b'{"at": "2026-12-20T20:')   # a crash mid-write: not mistaken for an edit
+    ok, msg = verify_log()
+    assert not ok and "incomplete" in msg, msg
+    with open(LOG, "wb") as f:
         f.write(good)
+    names = [f"race-{i}" for i in range(20)]   # the web page and the CLI saving at once: no save is lost
+    threads = [threading.Thread(target=set_detail, args=(n, "open", "x" * 6)) for n in names]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert all(n in load(DETAILS) for n in names), "a concurrent save was lost"
+    for n in names:
+        remove_detail(n)
     with contextlib.redirect_stdout(io.StringIO()):
         cli(["lock"])   # a CLI process ends at once: its lock must be witnessed before it returns
         with open(LOG, "rb") as f:

@@ -36,6 +36,7 @@ These are open, and listed so you can judge them. Fixes are on the [roadmap](doc
 - **Redact matches plain and spaced forms only,** not base64 or URL-encoded copies, and not values under 5 characters. It never matches cards.
 - **Pending approvals live in memory.** A restart drops them, and they fail closed.
 - **The web page relies on your network** (`ui_allow_from`) plus a password. Put it behind a VPN such as Tailscale if your network isn't trusted ([ADR-005](docs/adr/ADR-005-front-door-not-device-certificates.md)).
+- **The web page's lockout is shared.** After 5 wrong passwords the page refuses everyone for 15 minutes, so anything on an allowed network can keep the owner locked out by guessing wrong. It's a nuisance, not a leak, and another reason to keep the page behind a VPN.
 - **Self-signed certificates.** Agents must pin `cert.pem`; the web page's certificate must be trusted on each device.
 
 ## In scope
