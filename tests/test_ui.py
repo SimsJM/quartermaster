@@ -8,7 +8,7 @@ spec = importlib.util.spec_from_file_location("quartermaster", sys.argv[1])
 V = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(V)
 tmp = tempfile.mkdtemp()
-V.ETC, V.CONFIG, V.DETAILS, V.LOG = tmp, f"{tmp}/config.json", f"{tmp}/details.json", f"{tmp}/log"
+V.ETC, V.CONFIG, V.DETAILS, V.LOG, V.LOCKED = tmp, f"{tmp}/config.json", f"{tmp}/details.json", f"{tmp}/log", f"{tmp}/locked"
 PORT, ORIGIN, PW = 18444, "https://127.0.0.1:18444", "correct horse battery"
 V.save(V.CONFIG, {"host": "127.0.0.1", "ui_port": PORT, "ui_allow_from": ["127.0.0.0/8"], "ui_cert": f"{tmp}/cert.pem", "ui_key": f"{tmp}/key.pem",
                   "ui": {"password": V.hash_password(PW), "session_key": os.urandom(32).hex()}})

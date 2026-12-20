@@ -8,8 +8,9 @@ The words Quartermaster uses in code, UI text, messages and docs. Use these; avo
 | **Kind** | What sort of Detail it is: card, passport, licence, address, or free text. Sets its fields and checks. | type (in UI text) |
 | **Level** | How an agent may get a Detail: Open or Tap. | permission, tier |
 | **Open** | Given to an agent at once, logged. | public |
-| **Tap** | Released only after you tap Approve on Quartermaster's bot, each time. | protected, locked |
+| **Tap** | Released only after you tap Approve on Quartermaster's bot, each time. | protected |
 | **Approval** | Your Approve or Deny on a message from Quartermaster's own Telegram bot. The only thing that releases a Tap Detail. | consent, confirmation |
+| **Lock** | The kill switch: while Quartermaster is locked, every agent request is refused. Set by `/lock` on the bot, cleared by `/unlock`. | pause, freeze |
 | **Agent** | An AI assistant that asks Quartermaster for Details over MCP. | bot (the bot is Quartermaster's own) |
 | **Sending tool** | Code that runs beside an agent and sends things for it (an email server, a form filler). Not the model. | plugin |
 | **Placeholder** | `{{name}}` or `{{name.field}}`, written by an agent in place of a value. | token, variable |

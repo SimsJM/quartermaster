@@ -9,11 +9,11 @@ Quartermaster is alpha: it runs every day for one person and one or two agents. 
 - [x] Placeholders filled at the point of sending; Redact on read ([ADR-006](adr/ADR-006-placeholders-filled-at-the-point-of-sending.md))
 - [x] Encrypted at rest ([ADR-007](adr/ADR-007-details-encrypted-at-rest-key-on-the-same-container.md))
 - [x] Approval only on Quartermaster's own Telegram bot; cards never given to an agent ([ADR-008](adr/ADR-008-approval-on-quartermasters-own-bot.md))
+- [x] A `/lock` kill switch on the bot ([ADR-009](adr/ADR-009-kill-switch-on-the-bot.md))
 
 ## Next
 - [ ] **Checkout handover.** An agent with a browser takes a guest checkout to the till and pauses. Quartermaster checks the shop and the total against what the owner approved, fills the delivery address and card itself, and pays. 3-D Secure stays on the owner's phone. Fallback: the agent prepares, the owner pays.
 - [ ] **Contact numbers** as a kind of Detail.
-- [ ] **A `/lock` kill switch** on the bot: refuse everything until unlocked.
 - [ ] **A hash-chained log,** so an edited or truncated log is detectable.
 - [ ] **Per-agent scoping:** which agent may ask for which Detail.
 - [ ] **Approvals in a Telegram group** shared with the agent's own bot, so they sit in the agent's thread (only Quartermaster's bot still counts).

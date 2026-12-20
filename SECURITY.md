@@ -31,7 +31,7 @@ These are open, and listed so you can judge them. Fixes are on the [roadmap](doc
 - **A value given by `get_detail` stays where the agent puts it:** in its context, its chat history, its provider. Prefer Placeholders.
 - **The log is not tamper-evident.** It's a plain append-only file; root can edit it.
 - **No per-agent scoping.** Every agent with a token can see and ask for every Detail.
-- **No lease or kill switch.** Tokens don't expire; you revoke one by minting a new token for that agent.
+- **No leases.** Tokens don't expire; you revoke one by minting a new token for that agent. In an incident, send /lock to the bot first ([ADR-009](docs/adr/ADR-009-kill-switch-on-the-bot.md)).
 - **Redact matches plain and spaced forms only,** not base64 or URL-encoded copies, and not values under 5 characters. It never matches cards.
 - **Pending approvals live in memory.** A restart drops them, and they fail closed.
 - **The web page relies on your network** (`ui_allow_from`) plus a password. Put it behind a VPN such as Tailscale if your network isn't trusted ([ADR-005](docs/adr/ADR-005-front-door-not-device-certificates.md)).
@@ -40,6 +40,7 @@ These are open, and listed so you can judge them. Fixes are on the [roadmap](doc
 ## In scope
 
 - Any way to get a Tap Detail, or any card field, without your tap on the bot.
+- Any way to get anything from Quartermaster while it is locked, or to lock or unlock it without your Telegram account or root.
 - Any way to make a value appear in the log, the web page, `list_details`, `ls` or an error message.
 - Using the MCP token on `/fill` or `/redact`, or the fill token on the MCP tools.
 - Bypassing the address allow-lists, the web page's login, its same-site checks or its lockout.

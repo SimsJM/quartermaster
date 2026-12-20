@@ -7,6 +7,7 @@
   quartermaster.py ls                  names and levels, never values
   quartermaster.py token AGENT         mint a token for an agent; prints it once (pipe it straight to the agent)
   quartermaster.py token AGENT fill    mint the agent's fill token: for its sending tools, never its model (ADR-006)
+  quartermaster.py lock | unlock      the kill switch (ADR-009): while locked every agent request is refused; also /lock on the bot
   quartermaster.py encrypt             encrypt details.json if it is still plain (setup runs it; ADR-007)
   quartermaster.py ui                  the person's write-only web page, with a login (HTTPS, ui_port)
   quartermaster.py password            set the web page password (read from stdin, never echoed); logs out every session
@@ -25,7 +26,7 @@ log /var/log/quartermaster.log (one JSON line per call, never a value).
 import datetime, getpass, hashlib, hmac, html, ipaddress, json, os, re, secrets, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 
 ETC = os.environ.get("QUARTERMASTER_ETC", "/etc/quartermaster")
-CONFIG, DETAILS = f"{ETC}/config.json", f"{ETC}/details.json"
+CONFIG, DETAILS, LOCKED = f"{ETC}/config.json", f"{ETC}/details.json", f"{ETC}/locked"
 LOG = os.environ.get("QUARTERMASTER_LOG", "/var/log/quartermaster.log")
 DEFAULTS = {"port": 8443, "host": "", "allow_from": [], "agents": {},
             "notify": {"bot_token": "", "chat_id": ""}, "cert": f"{ETC}/cert.pem", "key": f"{ETC}/key.pem",
@@ -383,13 +384,16 @@ def tg(cfg, method, **params):
 
 def approve(cfg, text, timeout=APPROVE_SECONDS):
     """Ask the person on the bot; True only if they tap Approve in time. Blocks this thread, never the server."""
+    if locked():
+        log("approval", outcome="locked")
+        return False
     rid = secrets.token_urlsafe(16)
     PENDING[rid] = {"done": threading.Event(), "ok": False}
     try:
         msg = tg(cfg, "sendMessage", chat_id=cfg["notify"]["chat_id"], text=f"Quartermaster\n\n{text}",
                  reply_markup={"inline_keyboard": [[{"text": "Approve", "callback_data": f"a:{rid}"}, {"text": "Deny", "callback_data": f"d:{rid}"}]]})
         answered = PENDING[rid]["done"].wait(timeout)
-        ok = answered and PENDING[rid]["ok"]
+        ok = answered and PENDING[rid]["ok"] and not locked()
     finally:
         PENDING.pop(rid, None)
     try:
@@ -402,8 +406,55 @@ def approve(cfg, text, timeout=APPROVE_SECONDS):
     return ok
 
 
+# --- the kill switch (ADR-009) ---------------------------------------------------------------------
+# A file, so a lock survives a restart. While it exists, every agent request (MCP, /fill, /redact) is refused
+# and nothing waits for approval. Only the person (on the bot) or root (on the command line) can lock or unlock.
+def locked():
+    return os.path.exists(LOCKED)
+
+
+def set_lock(on, by):
+    if on:
+        with open(LOCKED, "w") as f:
+            f.write(datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"))
+        for p in list(PENDING.values()):   # anything waiting for a tap is denied
+            p["done"].set()
+    elif locked():
+        os.remove(LOCKED)
+    log("lock" if on else "unlock", by=by)
+
+
+BOT_HELP = "Send /lock to stop every agent getting anything from Quartermaster, /unlock to allow it again, /status to check."
+
+
+def handle_command(cfg, msg):
+    """A message to the bot. Only the person's own, in their chat with the bot; anyone else gets no answer."""
+    me = str(cfg["notify"]["chat_id"])
+    if not (str(msg.get("from", {}).get("id")) == me and str(msg.get("chat", {}).get("id")) == me):
+        log("command", outcome="ignored", why="not the person")
+        return
+    cmd = (msg.get("text") or "").strip().split("@")[0].split(" ")[0].lower()
+    if cmd == "/lock":
+        set_lock(True, "bot")
+        text = "Locked. Every agent request is refused until you send /unlock."
+    elif cmd == "/unlock":
+        set_lock(False, "bot")
+        text = "Unlocked. Agents can ask again; Tap details still need your Approve."
+    elif cmd == "/status":
+        text = f"Locked since {open(LOCKED).read()[:16].replace('T', ' ')} UTC." if locked() else "Open: agents can ask."
+    else:
+        text = BOT_HELP
+    try:
+        tg(cfg, "sendMessage", chat_id=me, text=f"Quartermaster\n\n{text}")
+    except Exception:
+        pass   # the lock holds whether or not the reply goes out
+
+
 def handle_update(cfg, update):
-    """A button tap. It counts only from the person's own account, in their chat with the bot, for a live request."""
+    """A button tap, or a message (handle_command). A tap counts only from the person's own account, in their chat
+    with the bot, for a live request."""
+    if update.get("message"):
+        return handle_command(cfg, update["message"])
     cq = update.get("callback_query")
     if not cq:
         return
@@ -411,7 +462,7 @@ def handle_update(cfg, update):
     act, _, rid = (cq.get("data") or "").partition(":")
     p = PENDING.get(rid)
     mine = str(cq.get("from", {}).get("id")) == me and str(cq.get("message", {}).get("chat", {}).get("id")) == me
-    if mine and p and act in ("a", "d") and not p["done"].is_set():
+    if mine and p and act in ("a", "d") and not p["done"].is_set() and not locked():
         p["ok"] = act == "a"
         p["done"].set()
         note = "Approved" if act == "a" else "Denied"
@@ -426,11 +477,15 @@ def handle_update(cfg, update):
 
 def poll_approvals():
     """Long-poll the bot for button taps (outbound only: no port opens). Runs in serve() as a daemon thread."""
-    offset = None
+    offset, menu = None, False
     while True:
         try:
             cfg = config()
-            for u in tg(cfg, "getUpdates", timeout=50, allowed_updates=["callback_query"], **({"offset": offset} if offset else {})):
+            if not menu:   # the bot's / menu, so /lock is one tap away
+                menu = tg(cfg, "setMyCommands", commands=[{"command": "lock", "description": "Stop every agent"},
+                                                          {"command": "unlock", "description": "Allow agents again"},
+                                                          {"command": "status", "description": "Locked or open?"}])
+            for u in tg(cfg, "getUpdates", timeout=50, allowed_updates=["callback_query", "message"], **({"offset": offset} if offset else {})):
                 offset = u["update_id"] + 1
                 handle_update(cfg, u)
         except Exception:
@@ -521,6 +576,9 @@ def serve():
             if ip not in cfg["allow_from"] or agent is None:
                 log("refused", ip=ip, why="address" if ip not in cfg["allow_from"] else "token")
                 return await reply(send, 403, b"forbidden")
+            if locked():
+                log("refused", ip=ip, agent=agent, why="locked")
+                return await reply(send, 423, {"error": "Quartermaster is locked by its owner; nothing is shared until they unlock it"})
             if filler:
                 return await placeholders(scope, receive, send, agent)
         await app(scope, receive, send)
@@ -996,6 +1054,9 @@ def cli(args):
         save(CONFIG, c)
         log("token", agent=args[1], **({"kind": "fill"} if kind == "fillers" else {}))
         print(token)
+    elif args in (["lock"], ["unlock"]):
+        set_lock(args == ["lock"], "cli")
+        print("Locked: every agent request is refused." if args == ["lock"] else "Unlocked.")
     elif args == ["encrypt"]:
         with open(DETAILS) if os.path.exists(DETAILS) else open(os.devnull) as f:
             plain = "sealed" not in (f.read() or '{"sealed": 1}')
@@ -1009,9 +1070,9 @@ def cli(args):
 
 # --- self-test -------------------------------------------------------------------------------------
 def selftest():
-    global ETC, CONFIG, DETAILS, LOG
+    global ETC, CONFIG, DETAILS, LOG, LOCKED
     ETC = tempfile.mkdtemp()
-    CONFIG, DETAILS, LOG = f"{ETC}/config.json", f"{ETC}/details.json", f"{ETC}/log"
+    CONFIG, DETAILS, LOG, LOCKED = f"{ETC}/config.json", f"{ETC}/details.json", f"{ETC}/log", f"{ETC}/locked"
     with open(DETAILS, "w") as f:   # a plain file from before ADR-007 still reads, and `encrypt` seals it
         json.dump({"plate": {"value": "AB12 CDE", "level": "open"}, "passport": {"value": "123456789", "level": "tap"}}, f)
     assert load(DETAILS)["plate"]["value"] == "AB12 CDE"
@@ -1167,6 +1228,34 @@ def selftest():
     assert [k["text"].rsplit("\n", 1)[-1] for m, k in calls if m == "editMessageText"][-1] == "No answer in time: not shared."
     lg = open(LOG).read()
     assert lg.count('"outcome": "approved"') == 1 and lg.count('"outcome": "ignored"') == 3, lg
+    # the kill switch (ADR-009): only the person locks; a lock denies what's waiting and refuses new asks; it survives restarts
+    def say(text, who=42, chat=42):
+        handle_update(bot, {"update_id": 1, "message": {"text": text, "from": {"id": who}, "chat": {"id": chat}}})
+    say("/lock", who=99)
+    assert not locked() and '"why": "not the person"' in open(LOG).read(), "a stranger can't lock"
+    calls.clear()
+    def lock_midway():
+        while not PENDING:
+            time.sleep(0.01)
+        say("/lock@quartermaster_bot")
+    threading.Thread(target=lock_midway).start()
+    assert approve(bot, "Ada asks to see your pp.", timeout=2) is False and locked(), "a lock denies what's waiting"
+    assert approve(bot, "again") is False and '"outcome": "locked"' in open(LOG).read(), "nothing is asked while locked"
+    assert [k["text"] for m, k in calls if m == "sendMessage"][-1].endswith("Every agent request is refused until you send /unlock.")
+    say("/status")
+    assert "Locked since" in [k["text"] for m, k in calls if m == "sendMessage"][-1]
+    say("/unlock", chat=99)
+    assert locked(), "only in the person's own chat"
+    say("/unlock")
+    assert not locked()
+    say("hello")
+    assert [k["text"] for m, k in calls if m == "sendMessage"][-1].endswith(BOT_HELP)
+    import contextlib, io
+    with contextlib.redirect_stdout(io.StringIO()):
+        cli(["lock"])
+        assert locked()
+        cli(["unlock"])
+    assert not locked() and open(LOG).read().count('"event": "lock"') == 2
     globals()["tg"] = real_tg
     for k in ("pp", "shop", "home"):
         remove_detail(k)

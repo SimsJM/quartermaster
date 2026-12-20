@@ -11,7 +11,7 @@ V = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(V)
 
 tmp = tempfile.mkdtemp()
-V.ETC, V.CONFIG, V.DETAILS, V.LOG = tmp, f"{tmp}/config.json", f"{tmp}/details.json", f"{tmp}/log"
+V.ETC, V.CONFIG, V.DETAILS, V.LOG, V.LOCKED = tmp, f"{tmp}/config.json", f"{tmp}/details.json", f"{tmp}/log", f"{tmp}/locked"
 port = 18443
 subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1",
                 "-subj", "/CN=quartermaster-test", "-addext", "subjectAltName=IP:127.0.0.1",
@@ -169,8 +169,22 @@ raw = open(V.DETAILS).read()
 assert "AB12" not in raw and "123456789" not in raw and "4111" not in raw and '"sealed"' in raw
 print("details.json is encrypted")
 
+V.set_lock(True, "test")   # the kill switch (ADR-009), over real HTTPS
+n = len(asked)
+s, r = post("/fill", FILL, {"texts": ["{{plate}}"], "to": "x@y"})
+assert s == 423 and "locked" in r["error"], (s, r)
+assert post("/redact", FILL, {"texts": ["AB12CDE"]})[0] == 423
+r = httpx2.post(f"https://127.0.0.1:{port}/mcp", json={}, verify=f"{tmp}/cert.pem", headers={"Authorization": f"Bearer {TOKEN}"})
+assert r.status_code == 423, r.status_code
+assert len(asked) == n, "nothing is asked while locked"
+V.set_lock(False, "test")
+text, _ = run(TOKEN, "get_detail", {"name": "plate"})
+assert "AB12 CDE" in text, text
+print("lock: MCP, fill and redact refused with 423 while locked; all back after unlock")
+
 log = open(V.LOG).read()
 assert '"filled"' in log and "bookings@hotel.example" in log
 assert "4111111111111111" not in log and "737" not in log and "123456789" not in log and "AB12" not in log and '"refused"' in log and '"declined"' in log, log
+assert '"why": "locked"' in log and '"event": "unlock"' in log, log
 print("log: every call, no values")
 print("e2e ok")

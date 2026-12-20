@@ -66,6 +66,7 @@ So I built Quartermaster, for myself first. It's small on purpose: one Python fi
 - **The approval says who, what and why.** "Ada asks to see your passport. Ada says it's for: "booking form on example.com"." The purpose is quoted as the agent's claim, not presented as fact.
 - **Placeholders.** An agent writes `{{passport.number}}` and its sending tool fills it in after you approve, so the value never enters the model's context, chat history or provider. For a Tap Detail, the approval names the recipients. See [ADR-006](docs/adr/ADR-006-placeholders-filled-at-the-point-of-sending.md).
 - **Redact.** Text the agent is about to read (mail, for instance) comes back with stored values turned into their Placeholders, ignoring spaces, dashes and case.
+- **A kill switch.** Send **/lock** to the bot and every agent request is refused, and anything waiting for approval is denied, until you send **/unlock**. It survives a restart. See [ADR-009](docs/adr/ADR-009-kill-switch-on-the-bot.md).
 - **Cards never go to an agent.** A card is stored for paying and is never returned by `get_detail` or filled into a message.
 - **Kinds of Detail.** Card (number checked with Luhn, expiry, security code), passport, driving licence, address and free text, each checked as you type it, with expiry warnings.
 - **Write-only web page.** Add, replace, change Level or delete. A value goes in and never comes back out to a screen. No JavaScript, no external files, a strict Content Security Policy, light and dark.
@@ -138,7 +139,17 @@ Tap Details are refused until the bot is set, because it is the only approval ch
    "notify": {"bot_token": "123456:ABC…", "chat_id": "123456789"}
    ```
 
-No restart is needed: Quartermaster reads the config on every request, and the approval listener picks up the bot within seconds. Only taps from that user id, in your own chat with the bot, count.
+No restart is needed: Quartermaster reads the config on every request, and the approval listener picks up the bot within seconds. Only taps and commands from that user id, in your own chat with the bot, count.
+
+The bot also takes three commands, listed in its `/` menu:
+
+| Command | What it does |
+|---|---|
+| `/lock` | Refuse every agent request (HTTP 423) and deny anything waiting for approval, until you unlock. Survives a restart. |
+| `/unlock` | Allow agents again. Tap Details still need your Approve. |
+| `/status` | Locked or open. |
+
+Root can do the same with `quartermaster lock` and `quartermaster unlock`.
 
 ## Add Details
 
@@ -209,13 +220,13 @@ Placeholders are `{{name}}` for a free-text Detail and `{{name.field}}` for a st
 | `ui.password`, `ui.session_key` | The web page's scrypt password hash and session key. |
 | `cert`, `key`, `ui_cert`, `ui_key` | Certificate paths. |
 
-Other files: `details.json` (the Details, AES-GCM sealed), `details.key` (its key), and the log `/var/log/quartermaster.log`.
+Other files: `details.json` (the Details, AES-GCM sealed), `details.key` (its key), `locked` (present while locked), and the log `/var/log/quartermaster.log`.
 
 ## Operations
 
 - **Update:** copy the new `quartermaster.py` and `requirements.lock` to `/root` and re-run `setup.sh` with the same arguments.
 - **Backups:** there are none by design. If you back the host up, keep `details.key` and `details.json` apart. Lose `details.key` and the Details are gone: re-enter them from your documents.
-- **The log:** `/var/log/quartermaster.log`, one JSON line per event: `listed`, `revealed`, `declined`, `approval` (approved, denied, expired, ignored), `filled`, `redacted`, `refused`, `set`, `removed`, `token`. It never holds a value; the code refuses to log one.
+- **The log:** `/var/log/quartermaster.log`, one JSON line per event: `listed`, `revealed`, `declined`, `approval` (approved, denied, expired, ignored, locked), `lock`, `unlock`, `command` (ignored), `filled`, `redacted`, `refused`, `set`, `removed`, `token`. It never holds a value; the code refuses to log one.
 - **Web page password:** `quartermaster password` sets it and ends every session. **Forgot password?** on the page sends a 6-digit code through the bot.
 - **The web page's certificate:** `quartermaster ui-cert` (run by setup) renews it within 30 days of expiry; trust it again on each device.
 

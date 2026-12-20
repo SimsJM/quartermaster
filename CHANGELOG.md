@@ -4,6 +4,10 @@ All notable changes to Quartermaster are listed here. The format follows [Keep a
 
 ## [Unreleased]
 
+### Added
+
+- A kill switch. Send `/lock` to Quartermaster's bot (or run `quartermaster lock`) and every agent request is refused with HTTP 423, and approvals waiting for a tap are denied, until `/unlock`. `/status` says which. The bot's `/` menu lists them. The lock survives a restart. ([ADR-009](docs/adr/ADR-009-kill-switch-on-the-bot.md))
+
 ## [0.1.0] - 2026-12-17
 
 First public release. Quartermaster has run for its author's own assistant since 2026-12-15.
