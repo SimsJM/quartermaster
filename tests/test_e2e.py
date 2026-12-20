@@ -26,7 +26,7 @@ with contextlib.redirect_stdout(out):
     V.cli(["token", "ada"])
 TOKEN = out.getvalue().strip()
 asked, answers = [], []   # Quartermaster's own bot, faked: the agent's client can no longer answer (ADR-008)
-V.approve = lambda cfg, text: asked.append(text) or answers.pop(0)
+V.approve = lambda cfg, text, **about: asked.append(text) or answers.pop(0)
 
 threading.Thread(target=V.serve, daemon=True).start()
 for _ in range(50):

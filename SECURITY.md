@@ -27,6 +27,7 @@ Quartermaster is built for one person and a few agents on a home network.
 
 These are open, and listed so you can judge them. Fixes are on the [roadmap](docs/ROADMAP.md).
 
+- **The destination in an approval is the sending tool's claim.** "Ada's sending tool says it goes to: …" is what that tool told Quartermaster, and the filled text goes back to that tool to send. A compromised agent host can claim one address and send elsewhere; your tap is still needed, so read the request before approving. Checkout is designed so Quartermaster does the final step itself.
 - **Open Details have no approval at all.** Anything holding the agent's MCP token gets them. Make a Detail Open only if that's acceptable.
 - **An Open Detail given by `get_detail` stays where the agent puts it:** in its context, its chat history, its provider. Make a Detail Tap if that matters; Tap Details are never returned ([ADR-010](docs/adr/ADR-010-tap-details-placeholder-only.md)).
 - **The log is tamper-evident only up to its newest witnessed hash** ([ADR-011](docs/adr/ADR-011-hash-chained-log-with-a-witness.md)). Without a witness configured, the chain catches edits but root can recompute it. Lines after the newest witnessed hash (at most an hour, seconds for approvals) can be removed unnoticed. Check the log on another machine, never on the Quartermaster host.

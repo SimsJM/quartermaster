@@ -275,7 +275,9 @@ def fill_texts(cfg, agent, texts, to, preview=False):
     if preview or not found:
         return {"details": details, **({} if preview else {"texts": texts})}
     where = clean_purpose(to)
-    if tap and not approve(cfg, f"{agent.title()} wants to send your {', '.join(tap)} to {where} (an email {agent.title()} won't see the values in)."):
+    who = agent.title()   # `to` is the sending tool's own claim: Quartermaster can't see where the text really goes
+    if tap and not approve(cfg, f"{who} wants to fill in your {', '.join(tap)}.\n{who}'s sending tool says it goes to: {where}\n"
+                                f"{who} won't see the values.", agent=agent, name=",".join(tap), to=where):
         log("declined", agent=agent, name=",".join(tap), to=where)
         raise VaultError("not approved on Quartermaster's bot (denied, no answer, or the bot couldn't reach the person), so nothing was filled")
     for n in dict.fromkeys(n for n, _ in found):
@@ -477,10 +479,11 @@ def tg(cfg, method, **params):
     return out["result"]
 
 
-def approve(cfg, text, timeout=APPROVE_SECONDS):
-    """Ask the person on the bot; True only if they tap Approve in time. Blocks this thread, never the server."""
+def approve(cfg, text, timeout=APPROVE_SECONDS, **about):
+    """Ask the person on the bot; True only if they tap Approve in time. Blocks this thread, never the server.
+    `about` (agent, name, to) goes on the log line, so each approval says what it was for."""
     if locked():
-        log("approval", outcome="locked")
+        log("approval", outcome="locked", **about)
         return False
     rid = secrets.token_urlsafe(16)
     PENDING[rid] = {"done": threading.Event(), "ok": False}
@@ -489,7 +492,7 @@ def approve(cfg, text, timeout=APPROVE_SECONDS):
             msg = tg(cfg, "sendMessage", chat_id=cfg["notify"]["chat_id"], text=text,
                      reply_markup={"inline_keyboard": [[{"text": "Approve", "callback_data": f"a:{rid}"}, {"text": "Deny", "callback_data": f"d:{rid}"}]]})
         except Exception as e:   # Telegram down, no bot, a timeout: nobody was asked, so nothing is shared
-            log("approval", outcome="not sent", why=type(e).__name__)
+            log("approval", outcome="not sent", why=type(e).__name__, **about)
             return False
         answered = PENDING[rid]["done"].wait(timeout)
         ok = answered and PENDING[rid]["ok"] and not locked()
@@ -501,7 +504,7 @@ def approve(cfg, text, timeout=APPROVE_SECONDS):
                                                       else "Denied." if answered else "No answer in time: not shared."))
     except Exception:
         pass   # the decision stands even if the message can't be updated
-    log("approval", outcome="approved" if ok else "denied" if answered else "expired")
+    log("approval", outcome="approved" if ok else "denied" if answered else "expired", **about)
     return ok
 
 
@@ -1287,7 +1290,7 @@ def selftest():
     with open(LOG, "w"):
         pass   # a fresh day's count
     asked, answers = [], []
-    real_approve, globals()["approve"] = approve, lambda cfg, text: asked.append(text) or answers.pop(0)
+    real_approve, globals()["approve"] = approve, lambda cfg, text, **about: asked.append(text) or answers.pop(0)
     body = "Passport: {{pp.number}} (expires {{pp.expiry}}), car {{plate}}, home {{home}}."
     pv = fill_texts(cfg, "ada", ["Booking", body], "bookings@hotel.example", preview=True)
     assert pv == {"details": [{"placeholder": "{{pp.number}}", "level": "tap"}, {"placeholder": "{{pp.expiry}}", "level": "tap"},
@@ -1302,7 +1305,7 @@ def selftest():
     answers.append(True)
     out = fill_texts(cfg, "ada", ["Booking", body], "bookings@hotel.example")
     assert out["texts"][1] == "Passport: 123456780 (expires 14/03/2031), car AB12 CDE, home 1 High St, Leeds, LS1 1AA.", out
-    assert len(asked) == 2 and asked[1] == "Ada wants to send your pp to bookings@hotel.example (an email Ada won't see the values in).", asked
+    assert len(asked) == 2 and asked[1] == "Ada wants to fill in your pp.\nAda's sending tool says it goes to: bookings@hotel.example\nAda won't see the values.", asked
     lg = log_text()
     assert lg.count('"filled"') == 3 and "123456780" not in lg and "AB12" not in lg
     for bad, why in (("{{shop.number}}", "card"), ("{{nope}}", "no detail"), ("{{plate.x}}", "no fields"), ("{{pp.colour}}", "no field")):
@@ -1342,8 +1345,8 @@ def selftest():
     def down(cfg, method, **k):
         raise OSError("Telegram unreachable")
     globals()["tg"] = down
-    assert approve(bot, "Ada wants to send your pp to x@y") is False and not PENDING, "Telegram down: nobody asked, nothing shared"
-    assert '"outcome": "not sent", "why": "OSError"' in log_text()
+    assert approve(bot, "Ada wants to fill in your pp.", agent="ada", name="pp", to="x@y") is False and not PENDING, "Telegram down: nothing shared"
+    assert '"outcome": "not sent", "why": "OSError", "agent": "ada", "name": "pp", "to": "x@y"' in log_text(), "the line says what it was for"
     globals()["tg"] = fake_tg
     lg = log_text()
     assert lg.count('"outcome": "approved"') == 1 and lg.count('"outcome": "ignored"') == 3, lg

@@ -11,6 +11,8 @@ All notable changes to Quartermaster are listed here. The format follows [Keep a
 
 ### Changed
 
+- A fill's approval now says the destination is the sending tool's claim ("Ada's sending tool says it goes to: …"), and no longer calls every fill "an email".
+- Every `approval` log line names the agent, the Details and the destination, so each approval says what it was for.
 - Bot messages no longer start with a "Quartermaster" heading; the bot's name already says who's talking.
 - **Tap Details are never given to an agent.** `get_detail` returns Open Details only; for a Tap Detail it refuses and points the agent at the Placeholder, and nobody is asked. Its `purpose` argument is gone. The web page's Tap hint says so. ([ADR-010](docs/adr/ADR-010-tap-details-placeholder-only.md))
 
