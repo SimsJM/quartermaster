@@ -149,7 +149,7 @@ V.notify = lambda cfg, text: SENT.append(text)
 s, body, _, _ = req("POST", "/forgot")
 assert s == 200 and "6-digit code" in body
 CODE = re.search(r"code: (\d{6})", SENT[-1]).group(1)
-assert CODE not in open(V.LOG).read()
+assert CODE not in V.log_text()
 sent = len(SENT)
 s, body, _, _ = req("POST", "/forgot")
 assert "less than 10 minutes" in body and len(SENT) == sent
@@ -187,7 +187,7 @@ s, _, _, _ = req("GET", "/")
 assert s == 403
 print("address not allowed: 403")
 
-log = open(V.LOG).read()
+log = V.log_text()
 assert "4111111111111111" not in log and "737" not in log and "987654321" not in log and "123456789" not in log and "AB12" not in log and PW not in log and NEW not in log and CODE not in log and '"by": "ui"' in log
 print("log: no values, no password")
 print("ui ok")

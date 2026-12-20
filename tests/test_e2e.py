@@ -173,9 +173,11 @@ text, _ = run(TOKEN, "get_detail", {"name": "plate"})
 assert "AB12 CDE" in text, text
 print("lock: MCP connects but every tool refuses; fill and redact get 423; all back after unlock")
 
-log = open(V.LOG).read()
+log = V.log_text()
 assert '"filled"' in log and "bookings@hotel.example" in log
 assert "4111111111111111" not in log and "737" not in log and "123456789" not in log and "AB12" not in log and '"refused"' in log and '"declined"' in log, log
 assert '"why": "locked"' in log and '"event": "unlock"' in log, log
-print("log: every call, no values")
+ok, msg = V.verify_log()
+assert ok and "chained from line 1" in msg, msg
+print("log: every call, no values, and the hash chain holds")
 print("e2e ok")

@@ -8,6 +8,7 @@
   quartermaster.py token AGENT         mint a token for an agent; prints it once (pipe it straight to the agent)
   quartermaster.py token AGENT fill    mint the agent's fill token: for its sending tools, never its model (ADR-006)
   quartermaster.py lock | unlock      the kill switch (ADR-009): while locked every agent request is refused; also /lock on the bot
+  quartermaster.py verify-log         check the log's hash chain; witnessed heads (one per line) on stdin are checked too (ADR-011)
   quartermaster.py encrypt             encrypt details.json if it is still plain (setup runs it; ADR-007)
   quartermaster.py ui                  the person's write-only web page, with a login (HTTPS, ui_port)
   quartermaster.py password            set the web page password (read from stdin, never echoed); logs out every session
@@ -23,13 +24,13 @@ in text the agent is about to read back into its placeholder. Both take the agen
 Files, all root and 600: /etc/quartermaster/config.json, details.json (AES-GCM, key in details.key: ADR-007);
 log /var/log/quartermaster.log (one JSON line per call, never a value).
 """
-import datetime, getpass, hashlib, hmac, html, ipaddress, json, os, re, secrets, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
+import datetime, fcntl, getpass, hashlib, hmac, html, ipaddress, json, os, re, secrets, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 
 ETC = os.environ.get("QUARTERMASTER_ETC", "/etc/quartermaster")
 CONFIG, DETAILS, LOCKED = f"{ETC}/config.json", f"{ETC}/details.json", f"{ETC}/locked"
 LOG = os.environ.get("QUARTERMASTER_LOG", "/var/log/quartermaster.log")
 DEFAULTS = {"port": 8443, "host": "", "allow_from": [], "agents": {},
-            "notify": {"bot_token": "", "chat_id": ""}, "cert": f"{ETC}/cert.pem", "key": f"{ETC}/key.pem",
+            "notify": {"bot_token": "", "chat_id": ""}, "witness": {"url": "", "token": ""}, "cert": f"{ETC}/cert.pem", "key": f"{ETC}/key.pem",
             "ui_port": 8444, "ui_allow_from": [], "ui": {"password": "", "session_key": ""},
             "ui_cert": f"{ETC}/ui-cert.pem", "ui_key": f"{ETC}/ui-key.pem"}
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")   # plate, passport, driving-licence
@@ -114,12 +115,111 @@ def agent_for(cfg, authorization):
     return cfg["agents"].get(digest(token)) if scheme.lower() == "bearer" and token else None
 
 
+# --- the log: one JSON line per event, never a value, hash-chained and witnessed (ADR-011) ----------------
+# Each line carries "prev", the SHA-256 of the line before it, so changing or removing a line breaks every link
+# after it. The chain alone can be recomputed by whoever edits the file, so the latest hash ("head") is also sent
+# to a witness the vault can post to but not delete from (a Gotify app token): at once after approvals and
+# locks, otherwise hourly if it changed. verify-log checks the chain and that every witnessed head is still in it.
+GENESIS = "0" * 64
+WITNESS_NOW = {"approval", "filled", "lock", "unlock"}
+WITNESSED = {"head": None}   # last head this process sent
+
+
+def line_hash(line):
+    return hashlib.sha256(line.rstrip(b"\n")).hexdigest()
+
+
+def last_line(f):
+    f.seek(0, 2)
+    size = f.tell()
+    f.seek(max(0, size - 65536))
+    lines = [x for x in f.read().split(b"\n") if x.strip()]
+    return lines[-1] if lines else None
+
+
 def log(event, **fields):
     assert "value" not in fields, "never log a value"
-    line = json.dumps({"at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "event": event, **fields})
-    fd = os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    with os.fdopen(fd, "a") as f:
-        f.write(line + "\n")
+    rec = {"at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "event": event, **fields}
+    fd = os.open(LOG, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "rb+") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)   # the server and the web page both write: one link at a time
+        prev = last_line(f)
+        line = json.dumps({**rec, "prev": line_hash(prev) if prev else GENESIS}).encode()
+        f.write(line + b"\n")
+    if event in WITNESS_NOW:
+        threading.Thread(target=witness, args=(line_hash(line),), daemon=True).start()
+
+
+def log_text():
+    """The log without its hash links, for checks that a value never reached it (a link is random hex: "737" can occur)."""
+    with open(LOG) as f:
+        return re.sub(r', "prev": "[0-9a-f]{64}"', "", f.read())
+
+
+def post_witness(w, head):
+    req = urllib.request.Request(w["url"].rstrip("/") + "/message", json.dumps(
+        {"title": "Quartermaster log", "message": head, "priority": 0}).encode(),
+        {"Content-Type": "application/json", "X-Gotify-Key": w["token"]})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        r.read()
+
+
+def witness(head=None):
+    """Send the log's head to the witness, unless this process already sent it. Quiet on failure (it retries hourly);
+    a failure isn't logged, since that would move the head."""
+    w = config().get("witness") or {}
+    if not (w.get("url") and w.get("token")):
+        return
+    if head is None:
+        try:
+            with open(LOG, "rb") as f:
+                last = last_line(f)
+        except FileNotFoundError:
+            return
+        head = line_hash(last) if last else None
+    if not head or head == WITNESSED["head"]:
+        return
+    try:
+        post_witness(w, head)
+        WITNESSED["head"] = head
+    except Exception as e:
+        print(f"quartermaster: witness not reached: {type(e).__name__}", file=sys.stderr)
+
+
+def witness_hourly():
+    while True:
+        witness()
+        time.sleep(3600)
+
+
+def verify_log(witnessed=()):
+    """(ok, message). The chain must hold from its first link on, and each witnessed head must be a line's hash. A head
+    commits to every line before it, so the newest witnessed head alone covers the whole log up to that point."""
+    try:
+        with open(LOG, "rb") as f:
+            lines = [x for x in f.read().split(b"\n") if x.strip()]
+    except FileNotFoundError:
+        lines = []
+    hashes, prev, first = [], None, None
+    for i, line in enumerate(lines, 1):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            return False, f"line {i} isn't a log line: it was changed"
+        if "prev" in rec:
+            first = first or i
+            if rec["prev"] != (line_hash(prev) if prev else GENESIS):
+                return False, f"chain broken at line {i}: line {i - 1} was changed, or lines were removed or added there"
+        elif first:
+            return False, f"line {i} has no link: it was added by hand"
+        hashes.append(line_hash(line))
+        prev = line
+    known = set(hashes)
+    for n, head in enumerate(witnessed, 1):
+        if head not in known:
+            return False, f"witnessed head {n} ({head[:12]}…) is not in the log: lines up to it were changed or removed"
+    return True, (f"OK: {len(lines)} lines" + (f", chained from line {first}" if first else "")
+                  + (f"; all {len(witnessed)} witnessed heads match" if witnessed else "; no witnessed heads given"))
 
 
 def check_reveal(cfg, name, agent):
@@ -584,6 +684,7 @@ def serve():
         await app(scope, receive, send)
 
     threading.Thread(target=poll_approvals, daemon=True).start()
+    threading.Thread(target=witness_hourly, daemon=True).start()
     uvicorn.run(guard, host="0.0.0.0", port=cfg["port"], ssl_certfile=cfg["cert"], ssl_keyfile=cfg["key"], log_level="warning")
 
 
@@ -1057,6 +1158,12 @@ def cli(args):
     elif args in (["lock"], ["unlock"]):
         set_lock(args == ["lock"], "cli")
         print("Locked: every agent request is refused." if args == ["lock"] else "Unlocked.")
+    elif args == ["verify-log"]:
+        heads = [] if sys.stdin.isatty() else re.findall(r"\b[0-9a-f]{64}\b", sys.stdin.read())
+        ok, msg = verify_log(heads)
+        print(msg)
+        if not ok:
+            sys.exit(1)
     elif args == ["encrypt"]:
         with open(DETAILS) if os.path.exists(DETAILS) else open(os.devnull) as f:
             plain = "sealed" not in (f.read() or '{"sealed": 1}')
@@ -1150,7 +1257,7 @@ def selftest():
     for k in ("passport2", "home"):
         remove_detail(k)
     assert clean_purpose("£5\u202e at\n shop ") == "£5 at shop" and len(clean_purpose("x" * 500)) == 120
-    assert "4111111111111111" not in open(LOG).read() and '"kind": "card"' in open(LOG).read()
+    assert "4111111111111111" not in log_text() and '"kind": "card"' in log_text()
     remove_detail("shop")
     assert check_reveal(cfg, "passport", "ada") and check_reveal(cfg, "plate", "ada")
     try:
@@ -1163,7 +1270,7 @@ def selftest():
         raise AssertionError("logging a value must fail")
     except AssertionError as e:
         assert "never log" in str(e)
-    assert "123456789" not in open(LOG).read() and "AB12" not in open(LOG).read()
+    assert "123456789" not in log_text() and "AB12" not in log_text()
 
     # placeholders (ADR-006): fill only after approval, all or nothing; redact turns values back into placeholders
     set_item("passport", "pp", {"number": "123 456 780", "expiry": "14/03/2031", "nationality": "British", "holder": "A Person"}, level="tap", today=T)
@@ -1177,18 +1284,18 @@ def selftest():
     pv = fill_texts(cfg, "ada", ["Booking", body], "bookings@hotel.example", preview=True)
     assert pv == {"details": [{"placeholder": "{{pp.number}}", "level": "tap"}, {"placeholder": "{{pp.expiry}}", "level": "tap"},
                               {"placeholder": "{{plate}}", "level": "open"}, {"placeholder": "{{home}}", "level": "open"}]}, pv
-    assert not asked and "filled" not in open(LOG).read(), "a preview asks and fills nothing"
+    assert not asked and "filled" not in log_text(), "a preview asks and fills nothing"
     answers.append(False)
     try:
         fill_texts(cfg, "ada", ["Booking", body], "bookings@hotel.example")
         raise AssertionError("a denied fill must fill nothing")
     except VaultError as e:
-        assert "didn't approve" in str(e) and '"filled"' not in open(LOG).read()
+        assert "didn't approve" in str(e) and '"filled"' not in log_text()
     answers.append(True)
     out = fill_texts(cfg, "ada", ["Booking", body], "bookings@hotel.example")
     assert out["texts"][1] == "Passport: 123456780 (expires 14/03/2031), car AB12 CDE, home 1 High St, Leeds, LS1 1AA.", out
     assert len(asked) == 2 and asked[1] == "Ada wants to send your pp to bookings@hotel.example (an email Ada won't see the values in).", asked
-    lg = open(LOG).read()
+    lg = log_text()
     assert lg.count('"filled"') == 3 and "123456780" not in lg and "AB12" not in lg
     for bad, why in (("{{shop.number}}", "card"), ("{{nope}}", "no detail"), ("{{plate.x}}", "no fields"), ("{{pp.colour}}", "no field")):
         try:
@@ -1199,7 +1306,7 @@ def selftest():
     assert fill_texts(cfg, "ada", ["no placeholders"], "x@y") == {"details": [], "texts": ["no placeholders"]} and len(asked) == 2, "open only: no tap"
     red = redact_texts(["> Passport 123456780 and 123-456-780, plate ab12cde, card 4111 1111 1111 1111, code 123, town Leeds, x1234567801"])
     assert red == ["> Passport {{pp.number}} and {{pp.number}}, plate {{plate}}, card 4111 1111 1111 1111, code 123, town Leeds, x1234567801"], red
-    assert '"redacted", "matches": 3' in open(LOG).read(), "redact matches are logged; cards are never matched (no guessing oracle)"
+    assert '"redacted", "matches": 3' in log_text(), "redact matches are logged; cards are never matched (no guessing oracle)"
     globals()["approve"] = real_approve
 
     # the bot approval itself (ADR-008), with Telegram faked: only the person's tap, once, in time
@@ -1224,13 +1331,13 @@ def selftest():
     sent = [k for m, k in calls if m == "sendMessage"][0]
     assert sent["chat_id"] == "42" and [b["text"] for b in sent["reply_markup"]["inline_keyboard"][0]] == ["Approve", "Deny"]
     assert [k["text"].rsplit("\n", 1)[-1] for m, k in calls if m == "editMessageText"][-1] == "No answer in time: not shared."
-    lg = open(LOG).read()
+    lg = log_text()
     assert lg.count('"outcome": "approved"') == 1 and lg.count('"outcome": "ignored"') == 3, lg
     # the kill switch (ADR-009): only the person locks; a lock denies what's waiting and refuses new asks; it survives restarts
     def say(text, who=42, chat=42):
         handle_update(bot, {"update_id": 1, "message": {"text": text, "from": {"id": who}, "chat": {"id": chat}}})
     say("/lock", who=99)
-    assert not locked() and '"why": "not the person"' in open(LOG).read(), "a stranger can't lock"
+    assert not locked() and '"why": "not the person"' in log_text(), "a stranger can't lock"
     calls.clear()
     def lock_midway():
         while not PENDING:
@@ -1238,7 +1345,7 @@ def selftest():
         say("/lock@quartermaster_bot")
     threading.Thread(target=lock_midway).start()
     assert approve(bot, "Ada asks to see your pp.", timeout=2) is False and locked(), "a lock denies what's waiting"
-    assert approve(bot, "again") is False and '"outcome": "locked"' in open(LOG).read(), "nothing is asked while locked"
+    assert approve(bot, "again") is False and '"outcome": "locked"' in log_text(), "nothing is asked while locked"
     assert [k["text"] for m, k in calls if m == "sendMessage"][-1].endswith("Every agent request is refused until you send /unlock.")
     say("/status")
     assert "Locked since" in [k["text"] for m, k in calls if m == "sendMessage"][-1]
@@ -1253,7 +1360,7 @@ def selftest():
         cli(["lock"])
         assert locked()
         cli(["unlock"])
-    assert not locked() and open(LOG).read().count('"event": "lock"') == 2
+    assert not locked() and log_text().count('"event": "lock"') == 2
     globals()["tg"] = real_tg
     for k in ("pp", "shop", "home"):
         remove_detail(k)
@@ -1275,6 +1382,63 @@ def selftest():
     cookie = session_cookie(cfg, now=1000)
     assert session_valid(cfg, cookie, now=1000 + SESSION_SECONDS - 1) and not session_valid(cfg, cookie, now=1000 + SESSION_SECONDS)
     assert not session_valid(cfg, cookie[:-1] + ("0" if cookie[-1] != "0" else "1"), now=1000) and not session_valid(cfg, "", now=1000)
+    # the log's hash chain and its witness (ADR-011)
+    ok, msg = verify_log()
+    assert ok and "chained from line 1" in msg, msg
+    sent = []
+    real_post, globals()["post_witness"] = post_witness, lambda w, head: sent.append(head)
+    c = load(CONFIG)
+    c["witness"] = {"url": "http://witness.example", "token": "t"}
+    save(CONFIG, c)
+    log("lock", by="test")   # witnessed at once
+    for _ in range(100):
+        if sent:
+            break
+        time.sleep(0.01)
+    with open(LOG, "rb") as f:
+        assert sent == [line_hash(last_line(f))], sent
+    witness()
+    assert len(sent) == 1, "the same head isn't sent twice"
+    log("listed", agent="ada")   # not at once: the hourly round sends it
+    time.sleep(0.05)
+    assert len(sent) == 1
+    witness()
+    assert len(sent) == 2
+    globals()["post_witness"] = lambda w, head: (_ for _ in ()).throw(OSError("down"))
+    log("listed", agent="ada")
+    import contextlib, io
+    with contextlib.redirect_stderr(io.StringIO()):
+        witness()   # quiet; retried next round
+    globals()["post_witness"] = lambda w, head: sent.append(head)
+    witness()
+    assert len(sent) == 3
+    threads = [threading.Thread(target=lambda: [log("listed", agent="ada") for _ in range(20)]) for _ in range(5)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert verify_log(sent) == (True, verify_log(sent)[1]) and "all 3 witnessed heads match" in verify_log(sent)[1], verify_log(sent)
+    good = open(LOG, "rb").read()
+    lines = good.split(b"\n")
+    for name, bad, why in (("edit", b"\n".join(lines[:5] + [lines[5].replace(b'"at": "2', b'"at": "1')] + lines[6:]), "chain broken at line 7"),
+                           ("delete", b"\n".join(lines[:5] + lines[6:]), "chain broken at line 6"),
+                           ("add", b"\n".join(lines[:5] + [b'{"event": "listed"}'] + lines[5:]), "has no link"),
+                           ("rewrite", None, "witnessed head 1")):
+        if bad is None:   # a careful rewrite: drop a line and recompute every link after it; only the witness catches it
+            recs, out, prev = [json.loads(x) for x in lines if x.strip()], [], None
+            del recs[2]
+            for r in recs:
+                r["prev"] = line_hash(prev) if prev else GENESIS
+                prev = json.dumps(r).encode()
+                out.append(prev)
+            bad = b"\n".join(out) + b"\n"
+        with open(LOG, "wb") as f:
+            f.write(bad)
+        ok, msg = verify_log(sent)
+        assert not ok and why in msg, (name, msg)
+        if name == "rewrite":
+            assert verify_log()[0], "a rewrite passes the chain alone: that's why there's a witness"
+    with open(LOG, "wb") as f:
+        f.write(good)
+    globals()["post_witness"] = real_post
     print("selftest ok")
 
 

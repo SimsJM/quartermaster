@@ -11,6 +11,7 @@ All notable changes to Quartermaster are listed here. The format follows [Keep a
 
 ### Added
 
+- A hash-chained log with an outside witness. Each line's `prev` is the SHA-256 of the line before; the latest hash is sent to a Gotify app (`witness` in config) at once after approvals, fills and locks, otherwise hourly. `quartermaster verify-log` checks the chain and any witnessed hashes given on stdin. ([ADR-011](docs/adr/ADR-011-hash-chained-log-with-a-witness.md))
 - A kill switch. Send `/lock` to Quartermaster's bot (or run `quartermaster lock`) and every MCP tool call is refused (agents stay connected, so they recover by themselves after unlocking), `/fill` and `/redact` get HTTP 423, and approvals waiting for a tap are denied, until `/unlock`. `/status` says which. The bot's `/` menu lists them. The lock survives a restart. ([ADR-009](docs/adr/ADR-009-kill-switch-on-the-bot.md))
 
 ## [0.1.0] - 2026-12-17

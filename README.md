@@ -72,7 +72,7 @@ So I built Quartermaster, for myself first. It's small on purpose: one Python fi
 - **Kinds of Detail.** Card (number checked with Luhn, expiry, security code), passport, driving licence, address and free text, each checked as you type it, with expiry warnings.
 - **Write-only web page.** Add, replace, change Level or delete. A value goes in and never comes back out to a screen. No JavaScript, no external files, a strict Content Security Policy, light and dark.
 - **Encrypted at rest.** `details.json` is sealed with AES-GCM; the key lives in its own file. See [ADR-007](docs/adr/ADR-007-details-encrypted-at-rest-key-on-the-same-container.md).
-- **A log of everything, without values.** One JSON line per request, approval, refusal, fill and change.
+- **A log of everything, without values, that can't be quietly rewritten.** One JSON line per request, approval, refusal, fill and change. Each line carries the hash of the one before, and the latest hash is sent to a witness (a Gotify app) that Quartermaster can post to but not delete from. See [ADR-011](docs/adr/ADR-011-hash-chained-log-with-a-witness.md).
 - **Small.** One Python file of about 1,200 lines, built on the official MCP SDK, Starlette, Uvicorn and `cryptography`.
 
 ## How it works
@@ -217,6 +217,7 @@ Placeholders are `{{name}}` for a free-text Detail and `{{name.field}}` for a st
 | `agents` | SHA-256 of each MCP token → agent name. |
 | `fillers` | SHA-256 of each fill token → agent name. |
 | `notify.bot_token`, `notify.chat_id` | Quartermaster's own Telegram bot, and your user id. |
+| `witness.url`, `witness.token` | Optional: a [Gotify](https://gotify.net) server and an **app** token (it can post, not delete), where the log's latest hash is sent. |
 | `ui_port`, `ui_allow_from` | The web page's port (default 8444) and the subnets allowed to reach it. |
 | `ui.password`, `ui.session_key` | The web page's scrypt password hash and session key. |
 | `cert`, `key`, `ui_cert`, `ui_key` | Certificate paths. |
@@ -227,7 +228,9 @@ Other files: `details.json` (the Details, AES-GCM sealed), `details.key` (its ke
 
 - **Update:** copy the new `quartermaster.py` and `requirements.lock` to `/root` and re-run `setup.sh` with the same arguments.
 - **Backups:** there are none by design. If you back the host up, keep `details.key` and `details.json` apart. Lose `details.key` and the Details are gone: re-enter them from your documents.
-- **The log:** `/var/log/quartermaster.log`, one JSON line per event: `listed`, `revealed`, `declined`, `approval` (approved, denied, expired, ignored, locked), `lock`, `unlock`, `command` (ignored), `filled`, `redacted`, `refused`, `set`, `removed`, `token`. It never holds a value; the code refuses to log one.
+- **The log:** `/var/log/quartermaster.log`, one JSON line per event: `listed`, `revealed`, `declined`, `approval` (approved, denied, expired, ignored, locked), `lock`, `unlock`, `command` (ignored), `filled`, `redacted`, `refused`, `set`, `removed`, `token`. It never holds a value; the code refuses to log one. Each line's `prev` is the SHA-256 of the line before it.
+- **The log's witness:** in Gotify, create an application (priority 0, so it never pings you) and put its URL and token under `witness` in `config.json`. Quartermaster sends the log's latest hash there at once after approvals, fills and locks, and otherwise hourly if it changed.
+- **Check the log:** on a machine **other than** the Quartermaster host (root there is who the check is about), copy the log over, fetch the newest message from the witness app with a Gotify client token, and run `QUARTERMASTER_LOG=./quartermaster.log python quartermaster.py verify-log < heads.txt`. It reports `OK` or where the chain breaks. Each hash covers every line before it, so the newest witnessed hash alone checks the whole log up to that point. Lines written after the newest witnessed hash can still be removed unnoticed; that window is at most an hour, and seconds for approvals and fills.
 - **Web page password:** `quartermaster password` sets it and ends every session. **Forgot password?** on the page sends a 6-digit code through the bot.
 - **The web page's certificate:** `quartermaster ui-cert` (run by setup) renews it within 30 days of expiry; trust it again on each device.
 

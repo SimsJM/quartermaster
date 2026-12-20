@@ -29,7 +29,7 @@ These are open, and listed so you can judge them. Fixes are on the [roadmap](doc
 
 - **Open Details have no approval at all.** Anything holding the agent's MCP token gets them. Make a Detail Open only if that's acceptable.
 - **An Open Detail given by `get_detail` stays where the agent puts it:** in its context, its chat history, its provider. Make a Detail Tap if that matters; Tap Details are never returned ([ADR-010](docs/adr/ADR-010-tap-details-placeholder-only.md)).
-- **The log is not tamper-evident.** It's a plain append-only file; root can edit it.
+- **The log is tamper-evident only up to its newest witnessed hash** ([ADR-011](docs/adr/ADR-011-hash-chained-log-with-a-witness.md)). Without a witness configured, the chain catches edits but root can recompute it. Lines after the newest witnessed hash (at most an hour, seconds for approvals) can be removed unnoticed. Check the log on another machine, never on the Quartermaster host.
 - **No per-agent scoping.** Every agent with a token can see and ask for every Detail.
 - **No leases.** Tokens don't expire; you revoke one by minting a new token for that agent. In an incident, send /lock to the bot first ([ADR-009](docs/adr/ADR-009-kill-switch-on-the-bot.md)).
 - **Redact matches plain and spaced forms only,** not base64 or URL-encoded copies, and not values under 5 characters. It never matches cards.
