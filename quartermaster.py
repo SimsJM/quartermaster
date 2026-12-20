@@ -390,7 +390,7 @@ def expires_on(kind, value):
 # A new kind is one entry here; the page, the checks and the agents' view follow from it.
 TYPES = {
     "card": {"label": "Card", "tap_only": True, "example": "shopping-card",
-             "hint": "Use a virtual card with a low limit set at your bank. Cards are always Tap, and an agent must say what it's for.",
+             "hint": "Use a virtual card with a low limit set at your bank. Cards are always Tap and are never given to an agent.",
              "fields": [("number", "Card number", _card_number, True), ("expiry", "Expiry (MM/YY)", _month_year, False),
                         ("cvv", "Security code", _code(3, 4, "the 3 or 4 digits on the back"), True),
                         ("postcode", "Billing postcode", _postcode, False), ("holder", "Name on card (optional)", _optional(_text(60)), False)],
@@ -618,7 +618,8 @@ def serve():
             raise VaultError(LOCKED_MSG)
         return agent
 
-    @srv.tool(description="Names and levels of the details you may ask for (open: given at once; tap: the person approves first). Never values.")
+    @srv.tool(description="Names, levels and placeholders of the details. Never values. Open: get_detail gives it. Tap and cards: never given to you; "
+              "write the placeholder where it's needed and it is filled in after the person approves.")
     def list_details(ctx: Context) -> list:
         log("listed", agent=caller(ctx))
         return [{"name": k, "level": v["level"], **({"kind": v["kind"]} if v.get("kind") else {}),

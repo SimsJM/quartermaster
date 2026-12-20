@@ -11,6 +11,7 @@ All notable changes to Quartermaster are listed here. The format follows [Keep a
 
 ### Changed
 
+- `list_details` tells the agent that Tap Details and cards are only usable as placeholders, and the card hint on the web page no longer mentions a purpose (both were left from before ADR-010).
 - A fill's approval now says the destination is the sending tool's claim ("Ada's sending tool says it goes to: …"), and no longer calls every fill "an email".
 - Every `approval` log line names the agent, the Details and the destination, so each approval says what it was for.
 - Bot messages no longer start with a "Quartermaster" heading; the bot's name already says who's talking.

@@ -73,7 +73,7 @@ So I built Quartermaster, for myself first. It's small on purpose: one Python fi
 - **Write-only web page.** Add, replace, change Level or delete. A value goes in and never comes back out to a screen. No JavaScript, no external files, a strict Content Security Policy, light and dark.
 - **Encrypted at rest.** `details.json` is sealed with AES-GCM; the key lives in its own file. See [ADR-007](docs/adr/ADR-007-details-encrypted-at-rest-key-on-the-same-container.md).
 - **A log of everything, without values, that can't be quietly rewritten.** One JSON line per request, approval, refusal, fill and change. Each line carries the hash of the one before, and the latest hash is sent to a witness (a Gotify app) that Quartermaster can post to but not delete from. See [ADR-011](docs/adr/ADR-011-hash-chained-log-with-a-witness.md).
-- **Small.** One Python file of about 1,200 lines, built on the official MCP SDK, Starlette, Uvicorn and `cryptography`.
+- **Small.** One Python file you can read in an afternoon, built on the official MCP SDK, Starlette, Uvicorn and `cryptography`.
 
 ## How it works
 
@@ -91,7 +91,7 @@ sequenceDiagram
     Tool->>You: (in the agent's chat) Send this email? It will include {{passport.number}}
     You->>Tool: Approve the email
     Tool->>QM: POST /fill: texts, to=hotel@example.com
-    QM->>Bot: Ada wants to send your passport to hotel@example.com
+    QM->>Bot: Ada wants to fill in your passport; Ada's tool says it goes to hotel@example.com
     Bot->>You: Approve / Deny
     You->>Bot: Approve (only your account counts)
     QM-->>Tool: the filled text
