@@ -277,7 +277,7 @@ def fill_texts(cfg, agent, texts, to, preview=False):
     where = clean_purpose(to)
     if tap and not approve(cfg, f"{agent.title()} wants to send your {', '.join(tap)} to {where} (an email {agent.title()} won't see the values in)."):
         log("declined", agent=agent, name=",".join(tap), to=where)
-        raise VaultError("the person didn't approve on Quartermaster's bot, so nothing was filled")
+        raise VaultError("not approved on Quartermaster's bot (denied, no answer, or the bot couldn't reach the person), so nothing was filled")
     for n in dict.fromkeys(n for n, _ in found):
         log("filled", agent=agent, name=n, level=d[n]["level"], to=where)
     return {"details": details, "texts": [PLACEHOLDER.sub(lambda m: _placeholder_value(d, m[1], m[2]), t) for t in texts]}
@@ -485,8 +485,12 @@ def approve(cfg, text, timeout=APPROVE_SECONDS):
     rid = secrets.token_urlsafe(16)
     PENDING[rid] = {"done": threading.Event(), "ok": False}
     try:
-        msg = tg(cfg, "sendMessage", chat_id=cfg["notify"]["chat_id"], text=text,
-                 reply_markup={"inline_keyboard": [[{"text": "Approve", "callback_data": f"a:{rid}"}, {"text": "Deny", "callback_data": f"d:{rid}"}]]})
+        try:
+            msg = tg(cfg, "sendMessage", chat_id=cfg["notify"]["chat_id"], text=text,
+                     reply_markup={"inline_keyboard": [[{"text": "Approve", "callback_data": f"a:{rid}"}, {"text": "Deny", "callback_data": f"d:{rid}"}]]})
+        except Exception as e:   # Telegram down, no bot, a timeout: nobody was asked, so nothing is shared
+            log("approval", outcome="not sent", why=type(e).__name__)
+            return False
         answered = PENDING[rid]["done"].wait(timeout)
         ok = answered and PENDING[rid]["ok"] and not locked()
     finally:
@@ -1294,7 +1298,7 @@ def selftest():
         fill_texts(cfg, "ada", ["Booking", body], "bookings@hotel.example")
         raise AssertionError("a denied fill must fill nothing")
     except VaultError as e:
-        assert "didn't approve" in str(e) and '"filled"' not in log_text()
+        assert "not approved" in str(e) and '"filled"' not in log_text()
     answers.append(True)
     out = fill_texts(cfg, "ada", ["Booking", body], "bookings@hotel.example")
     assert out["texts"][1] == "Passport: 123456780 (expires 14/03/2031), car AB12 CDE, home 1 High St, Leeds, LS1 1AA.", out
@@ -1335,6 +1339,12 @@ def selftest():
     sent = [k for m, k in calls if m == "sendMessage"][0]
     assert sent["chat_id"] == "42" and [b["text"] for b in sent["reply_markup"]["inline_keyboard"][0]] == ["Approve", "Deny"]
     assert [k["text"].rsplit("\n", 1)[-1] for m, k in calls if m == "editMessageText"][-1] == "No answer in time: not shared."
+    def down(cfg, method, **k):
+        raise OSError("Telegram unreachable")
+    globals()["tg"] = down
+    assert approve(bot, "Ada wants to send your pp to x@y") is False and not PENDING, "Telegram down: nobody asked, nothing shared"
+    assert '"outcome": "not sent", "why": "OSError"' in log_text()
+    globals()["tg"] = fake_tg
     lg = log_text()
     assert lg.count('"outcome": "approved"') == 1 and lg.count('"outcome": "ignored"') == 3, lg
     # the kill switch (ADR-009): only the person locks; a lock denies what's waiting and refuses new asks; it survives restarts

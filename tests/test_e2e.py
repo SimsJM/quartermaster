@@ -143,7 +143,7 @@ s, r = post("/fill", FILL, {"texts": ["Hi", "Passport {{passport2.number}}, car 
 assert s == 200 and r["texts"] == ["Hi", "Passport 123456789, car AB12 CDE"] and len(asked) == n, r   # open details: no approval
 answers.append(False)
 s, r = post("/fill", FILL, {"texts": ["Ref {{passport}}"], "to": "bookings@hotel.example"})
-assert s == 400 and "didn't approve" in r["error"] and "bookings@hotel.example" in asked[-1], (s, r, asked)
+assert s == 400 and "not approved" in r["error"] and "bookings@hotel.example" in asked[-1], (s, r, asked)
 answers.append(True)
 s, r = post("/fill", FILL, {"texts": ["Ref {{passport}}"], "to": "bookings@hotel.example"})
 assert s == 200 and r["texts"] == ["Ref 123456789"] and len(asked) == n + 2, (r, asked)
