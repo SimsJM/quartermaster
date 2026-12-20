@@ -384,7 +384,7 @@ def approve(cfg, text, timeout=APPROVE_SECONDS):
     rid = secrets.token_urlsafe(16)
     PENDING[rid] = {"done": threading.Event(), "ok": False}
     try:
-        msg = tg(cfg, "sendMessage", chat_id=cfg["notify"]["chat_id"], text=f"Quartermaster\n\n{text}",
+        msg = tg(cfg, "sendMessage", chat_id=cfg["notify"]["chat_id"], text=text,
                  reply_markup={"inline_keyboard": [[{"text": "Approve", "callback_data": f"a:{rid}"}, {"text": "Deny", "callback_data": f"d:{rid}"}]]})
         answered = PENDING[rid]["done"].wait(timeout)
         ok = answered and PENDING[rid]["ok"] and not locked()
@@ -392,7 +392,7 @@ def approve(cfg, text, timeout=APPROVE_SECONDS):
         PENDING.pop(rid, None)
     try:
         tg(cfg, "editMessageText", chat_id=cfg["notify"]["chat_id"], message_id=msg["message_id"],
-           text=f"Quartermaster\n\n{text}\n\n" + (f"Approved {datetime.datetime.now(datetime.timezone.utc):%H:%M} UTC." if ok
+           text=f"{text}\n\n" + (f"Approved {datetime.datetime.now(datetime.timezone.utc):%H:%M} UTC." if ok
                                                       else "Denied." if answered else "No answer in time: not shared."))
     except Exception:
         pass   # the decision stands even if the message can't be updated
@@ -403,6 +403,9 @@ def approve(cfg, text, timeout=APPROVE_SECONDS):
 # --- the kill switch (ADR-009) ---------------------------------------------------------------------
 # A file, so a lock survives a restart. While it exists, every agent request (MCP, /fill, /redact) is refused
 # and nothing waits for approval. Only the person (on the bot) or root (on the command line) can lock or unlock.
+LOCKED_MSG = "Quartermaster is locked by its owner; nothing is shared until they unlock it"
+
+
 def locked():
     return os.path.exists(LOCKED)
 
@@ -439,7 +442,7 @@ def handle_command(cfg, msg):
     else:
         text = BOT_HELP
     try:
-        tg(cfg, "sendMessage", chat_id=me, text=f"Quartermaster\n\n{text}")
+        tg(cfg, "sendMessage", chat_id=me, text=text)
     except Exception:
         pass   # the lock holds whether or not the reply goes out
 
@@ -499,7 +502,13 @@ def serve():
                     "never save a value to memory or skills.")
 
     def caller(ctx):
-        return agent_for(config(), ctx.request_context.request.headers.get("authorization"))
+        """The calling agent. While locked every tool refuses; the connection stays up so clients don't give up on
+        Quartermaster and come back by themselves after /unlock (ADR-009)."""
+        agent = agent_for(config(), ctx.request_context.request.headers.get("authorization"))
+        if locked():
+            log("refused", agent=agent, why="locked")
+            raise VaultError(LOCKED_MSG)
+        return agent
 
     @srv.tool(description="Names and levels of the details you may ask for (open: given at once; tap: the person approves first). Never values.")
     def list_details(ctx: Context) -> list:
@@ -567,9 +576,9 @@ def serve():
             if ip not in cfg["allow_from"] or agent is None:
                 log("refused", ip=ip, why="address" if ip not in cfg["allow_from"] else "token")
                 return await reply(send, 403, b"forbidden")
-            if locked():
+            if locked() and filler:   # MCP stays connected while locked; its tools refuse (caller)
                 log("refused", ip=ip, agent=agent, why="locked")
-                return await reply(send, 423, {"error": "Quartermaster is locked by its owner; nothing is shared until they unlock it"})
+                return await reply(send, 423, {"error": LOCKED_MSG})
             if filler:
                 return await placeholders(scope, receive, send, agent)
         await app(scope, receive, send)
@@ -909,7 +918,7 @@ def ui_app():
             log("ui_login", outcome="wrong", ip=request.client.host)
             if len(fails) == MAX_FAILS:
                 try:
-                    notify(cfg, f"Quartermaster: {MAX_FAILS} wrong passwords on the web page from {request.client.host}. Login locked for 15 minutes.")
+                    notify(cfg, f"{MAX_FAILS} wrong passwords on the web page from {request.client.host}. Login locked for 15 minutes.")
                 except Exception:
                     pass   # the lockout holds whether or not the notice goes out
             return login_page("<p class=err role=alert>Wrong password.</p>", 401)
@@ -923,7 +932,7 @@ def ui_app():
             return reset_page("<p class=err role=alert>A code was sent less than 10 minutes ago. Use that one.</p>")
         digits = f"{secrets.randbelow(10 ** 6):06d}"
         try:
-            notify(cfg, f"Quartermaster code: {digits}. It sets a new web page password and works for 10 minutes. Didn't ask? Ignore it.")
+            notify(cfg, f"Web page code: {digits}. It sets a new web page password and works for 10 minutes. Didn't ask? Ignore it.")
         except Exception:
             log("ui_reset", outcome="not sent", ip=request.client.host)
             return login_page("<p class=err role=alert>Couldn't send a code: the notice bot isn't working. Use the command line instead.</p>", 503)
@@ -949,7 +958,7 @@ def ui_app():
         code.clear()
         fails.clear()
         try:
-            notify(cfg, "Quartermaster: the web page password was changed. Every signed-in session has ended.")
+            notify(cfg, "The web page password was changed. Every signed-in session has ended.")
         except Exception:
             pass
         return page("Quartermaster: password set", "<h1>Password set</h1><p class=lead>Sign in with the new one.</p><p><a href=/>Sign in</a></p>", cookie="")

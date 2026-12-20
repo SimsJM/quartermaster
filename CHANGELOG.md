@@ -6,11 +6,12 @@ All notable changes to Quartermaster are listed here. The format follows [Keep a
 
 ### Changed
 
+- Bot messages no longer start with a "Quartermaster" heading; the bot's name already says who's talking.
 - **Tap Details are never given to an agent.** `get_detail` returns Open Details only; for a Tap Detail it refuses and points the agent at the Placeholder, and nobody is asked. Its `purpose` argument is gone. The web page's Tap hint says so. ([ADR-010](docs/adr/ADR-010-tap-details-placeholder-only.md))
 
 ### Added
 
-- A kill switch. Send `/lock` to Quartermaster's bot (or run `quartermaster lock`) and every agent request is refused with HTTP 423, and approvals waiting for a tap are denied, until `/unlock`. `/status` says which. The bot's `/` menu lists them. The lock survives a restart. ([ADR-009](docs/adr/ADR-009-kill-switch-on-the-bot.md))
+- A kill switch. Send `/lock` to Quartermaster's bot (or run `quartermaster lock`) and every MCP tool call is refused (agents stay connected, so they recover by themselves after unlocking), `/fill` and `/redact` get HTTP 423, and approvals waiting for a tap are denied, until `/unlock`. `/status` says which. The bot's `/` menu lists them. The lock survives a restart. ([ADR-009](docs/adr/ADR-009-kill-switch-on-the-bot.md))
 
 ## [0.1.0] - 2026-12-17
 

@@ -25,3 +25,7 @@ The owner sends **/lock** to Quartermaster's own bot. Until they send **/unlock*
 ## Consequences
 - **Good:** one tap stops every agent, including anything holding a stolen token, and nothing is released while the owner works out what happened.
 - **Bad / accepted costs:** a sending tool that redacts what the agent reads (as ADR-006 requires) fails closed while locked, so the agent also can't read mail then. Whoever holds the owner's Telegram account can unlock, just as they could already approve.
+
+## Amendment, 2026-12-20
+The first version refused the MCP connection itself with HTTP 423. An agent framework that (re)started while Quartermaster was locked treated that as a broken server and stopped trying, so after `/unlock` the agent still had no Quartermaster tools until it was restarted. Now the connection stays up while locked and **every tool call** is refused with the same message; `/fill` and `/redact` still get 423. Nothing more is shared either way.
+

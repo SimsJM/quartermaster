@@ -164,13 +164,14 @@ n = len(asked)
 s, r = post("/fill", FILL, {"texts": ["{{plate}}"], "to": "x@y"})
 assert s == 423 and "locked" in r["error"], (s, r)
 assert post("/redact", FILL, {"texts": ["AB12CDE"]})[0] == 423
-r = httpx2.post(f"https://127.0.0.1:{port}/mcp", json={}, verify=f"{tmp}/cert.pem", headers={"Authorization": f"Bearer {TOKEN}"})
-assert r.status_code == 423, r.status_code
+for tool, args in (("list_details", {}), ("get_detail", {"name": "plate"})):
+    text, _ = run(TOKEN, tool, args)   # connects fine: clients mustn't give up on Quartermaster while it's locked
+    assert "locked by its owner" in text and "AB12" not in text and "passport" not in text, text
 assert len(asked) == n, "nothing is asked while locked"
 V.set_lock(False, "test")
 text, _ = run(TOKEN, "get_detail", {"name": "plate"})
 assert "AB12 CDE" in text, text
-print("lock: MCP, fill and redact refused with 423 while locked; all back after unlock")
+print("lock: MCP connects but every tool refuses; fill and redact get 423; all back after unlock")
 
 log = open(V.LOG).read()
 assert '"filled"' in log and "bookings@hotel.example" in log

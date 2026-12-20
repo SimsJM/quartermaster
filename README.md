@@ -146,7 +146,7 @@ The bot also takes three commands, listed in its `/` menu:
 
 | Command | What it does |
 |---|---|
-| `/lock` | Refuse every agent request (HTTP 423) and deny anything waiting for approval, until you unlock. Survives a restart. |
+| `/lock` | Every tool call and every `/fill` or `/redact` is refused, and anything waiting for approval is denied, until you unlock. Agents stay connected, so they pick up again by themselves after `/unlock`. Survives a restart. |
 | `/unlock` | Allow agents again. Tap Details still need your Approve. |
 | `/status` | Locked or open. |
 
