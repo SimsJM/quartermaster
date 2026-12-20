@@ -448,14 +448,8 @@ def set_item(kind, name, fields, level="tap", by="ui", today=None):
 
 
 def notify(cfg, text):
-    """One-way notice to the person through a bot that no agent holds. Raises if it can't be sent."""
-    n = cfg["notify"]
-    if not (n.get("bot_token") and n.get("chat_id")):
-        raise VaultError("tap details are off until a notice bot is set in config.json")
-    data = urllib.parse.urlencode({"chat_id": n["chat_id"], "text": text}).encode()
-    with urllib.request.urlopen(f"https://api.telegram.org/bot{n['bot_token']}/sendMessage", data, timeout=10) as r:
-        if json.load(r).get("ok") is not True:
-            raise VaultError("the notice couldn't be sent, so the detail wasn't shared")
+    """One-way notice to the person through Quartermaster's own bot. Raises if it can't be sent."""
+    tg(cfg, "sendMessage", chat_id=cfg["notify"]["chat_id"], text=text)
 
 
 # --- approval through Quartermaster's own bot (ADR-008) ----------------------------------------------
@@ -1166,6 +1160,7 @@ def cli(args):
         print(token)
     elif args in (["lock"], ["unlock"]):
         set_lock(args == ["lock"], "cli")
+        witness()   # now: this process exits before log()'s background send would run
         print("Locked: every agent request is refused." if args == ["lock"] else "Unlocked.")
     elif args[:1] == ["verify-log"] and len(args) <= 2:
         heads = []
@@ -1456,6 +1451,11 @@ def selftest():
             assert verify_log()[0], "a rewrite passes the chain alone: that's why there's a witness"
     with open(LOG, "wb") as f:
         f.write(good)
+    with contextlib.redirect_stdout(io.StringIO()):
+        cli(["lock"])   # a CLI process ends at once: its lock must be witnessed before it returns
+        with open(LOG, "rb") as f:
+            assert line_hash(last_line(f)) in sent, "a CLI lock is witnessed before the command returns"
+        cli(["unlock"])
     globals()["post_witness"] = real_post
     print("selftest ok")
 

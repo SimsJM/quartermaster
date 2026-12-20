@@ -6,6 +6,7 @@ All notable changes to Quartermaster are listed here. The format follows [Keep a
 
 ### Fixed
 
+- `quartermaster lock` and `unlock` on the command line are witnessed before the command returns; before, the process ended before the background send ran, leaving them unwitnessed for up to an hour.
 - `setup.sh` installs `requirements.lock` on every run, so an update to it reaches an existing server, and runs `apt-get update` first, so a fresh container can install.
 - If Telegram can't be reached, an approval is logged as `not sent` and nothing is shared; before, the fill failed with a bare HTTP 500 and no log line.
 
