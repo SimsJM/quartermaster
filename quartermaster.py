@@ -8,7 +8,7 @@
   quartermaster.py token AGENT         mint a token for an agent; prints it once (pipe it straight to the agent)
   quartermaster.py token AGENT fill    mint the agent's fill token: for its sending tools, never its model (ADR-006)
   quartermaster.py lock | unlock      the kill switch (ADR-009): while locked every agent request is refused; also /lock on the bot
-  quartermaster.py verify-log         check the log's hash chain; witnessed heads (one per line) on stdin are checked too (ADR-011)
+  quartermaster.py verify-log [FILE]  check the log's hash chain, and the witnessed heads in FILE if given (ADR-011)
   quartermaster.py encrypt             encrypt details.json if it is still plain (setup runs it; ADR-007)
   quartermaster.py ui                  the person's write-only web page, with a login (HTTPS, ui_port)
   quartermaster.py password            set the web page password (read from stdin, never echoed); logs out every session
@@ -219,7 +219,8 @@ def verify_log(witnessed=()):
         if head not in known:
             return False, f"witnessed head {n} ({head[:12]}…) is not in the log: lines up to it were changed or removed"
     return True, (f"OK: {len(lines)} lines" + (f", chained from line {first}" if first else "")
-                  + (f"; all {len(witnessed)} witnessed heads match" if witnessed else "; no witnessed heads given"))
+                  + (f"; the witnessed head matches" if len(witnessed) == 1 else f"; all {len(witnessed)} witnessed heads match" if witnessed
+                     else "; no witnessed heads given"))
 
 
 def check_reveal(cfg, name, agent):
@@ -1158,8 +1159,11 @@ def cli(args):
     elif args in (["lock"], ["unlock"]):
         set_lock(args == ["lock"], "cli")
         print("Locked: every agent request is refused." if args == ["lock"] else "Unlocked.")
-    elif args == ["verify-log"]:
-        heads = [] if sys.stdin.isatty() else re.findall(r"\b[0-9a-f]{64}\b", sys.stdin.read())
+    elif args[:1] == ["verify-log"] and len(args) <= 2:
+        heads = []
+        if len(args) == 2:
+            with open(args[1]) as f:
+                heads = re.findall(r"\b[0-9a-f]{64}\b", f.read())
         ok, msg = verify_log(heads)
         print(msg)
         if not ok:
