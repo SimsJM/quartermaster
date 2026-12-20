@@ -15,10 +15,10 @@ Quartermaster is alpha: it runs every day for one person and one or two agents. 
 
 ## Next
 - [ ] **Checkout handover.** An agent with a browser takes a guest checkout to the till and pauses. Quartermaster checks the shop and the total against what the owner approved, fills the delivery address and card itself, and pays. 3-D Secure stays on the owner's phone. Fallback: the agent prepares, the owner pays.
-- [ ] **Per-agent scoping:** which agent may ask for which Detail.
-- [ ] **Approvals in a Telegram group** shared with the agent's own bot, so they sit in the agent's thread (only Quartermaster's bot still counts).
 
 ## Later
+- [ ] **Per-agent scoping,** when there is more than one agent: which agent may ask for which Detail.
+- [ ] **Approvals in a Telegram group** shared with the agent's own bot, so they sit in the agent's thread (only Quartermaster's bot still counts).
 - [ ] A key held off the host ([ADR-007](adr/ADR-007-details-encrypted-at-rest-key-on-the-same-container.md)'s follow-up)
 - [ ] Redact encoded forms (base64, URL-encoded)
 - [ ] Passkeys on the web page, once it has a hostname and a trusted certificate
