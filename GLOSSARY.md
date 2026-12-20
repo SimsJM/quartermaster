@@ -7,8 +7,8 @@ The words Quartermaster uses in code, UI text, messages and docs. Use these; avo
 | **Detail** | One item you keep in Quartermaster: a passport, a card, an address, a number plate. Has a name, a Level and a value. | secret, credential, entry |
 | **Kind** | What sort of Detail it is: card, passport, licence, address, or free text. Sets its fields and checks. | type (in UI text) |
 | **Level** | How an agent may get a Detail: Open or Tap. | permission, tier |
-| **Open** | Given to an agent at once, logged. | public |
-| **Tap** | Released only after you tap Approve on Quartermaster's bot, each time. | protected |
+| **Open** | An agent may read it with `get_detail`; logged. | public |
+| **Tap** | Never given to an agent; filled into a message through its Placeholder, only after you tap Approve on Quartermaster's bot, each time. | protected |
 | **Approval** | Your Approve or Deny on a message from Quartermaster's own Telegram bot. The only thing that releases a Tap Detail. | consent, confirmation |
 | **Lock** | The kill switch: while Quartermaster is locked, every agent request is refused. Set by `/lock` on the bot, cleared by `/unlock`. | pause, freeze |
 | **Agent** | An AI assistant that asks Quartermaster for Details over MCP. | bot (the bot is Quartermaster's own) |
@@ -18,4 +18,3 @@ The words Quartermaster uses in code, UI text, messages and docs. Use these; avo
 | **Redact** | Turning stored values in text back into their Placeholders before an agent reads it. | mask, scrub |
 | **MCP token** | An agent's bearer token for the MCP tools. | API key |
 | **Fill token** | An agent's separate bearer token for `/fill` and `/redact`, held by its sending tool. | |
-| **Purpose** | The agent's own one-line reason for asking, shown in the Approval as its claim. | justification |

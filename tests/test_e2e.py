@@ -87,25 +87,15 @@ text, prompts = run(TOKEN, "get_detail", {"name": "plate"})
 assert "AB12 CDE" in text and not prompts, text
 print("open detail: given, no prompt")
 
+answers.append(True)   # even if the person would approve, nobody is asked and nothing is given (ADR-010)
 text, prompts = run(TOKEN, "get_detail", {"name": "passport"}, answer="accept")
-assert not prompts and "123456789" not in text and "{{passport}}" in text, text
-print("tap detail without a purpose: refused before any prompt, pointed at the placeholder")
-P = {"name": "passport", "purpose": "booking form on ba.com"}
-answers.append(False)
-text, prompts = run(TOKEN, "get_detail", P, answer="accept")   # the agent answering its own prompt counts for nothing now
-assert "123456789" not in text and '"shared": false' in text and not prompts and len(asked) == 1, text
-assert asked[0] == 'Ada asks to see your passport.\nAda says it\'s for: "booking form on ba.com"\nIf you approve, Ada sees it and it stays in Ada\'s chat history.', asked
-print("tap detail: asked on the bot, never in the agent's chat; Deny (or no answer) withholds it")
+assert not prompts and "123456789" not in text and "never given" in text and "placeholder" in text and not asked, text
+answers.clear()
+print("tap detail: never given to an agent, nobody asked, pointed at the placeholder")
 
-answers.append(True)
-text, prompts = run(TOKEN, "get_detail", P)
-assert "123456789" in text and len(asked) == 2, text
-print("tap detail, Approve on the bot: given")
-
-for args in ({"name": "shop-card"}, {"name": "shop-card", "purpose": "£24.99 at example-shop.com"}):
-    text, prompts = run(TOKEN, "get_detail", args, answer="accept")
-    assert "4111" not in text and "737" not in text and "never given" in text and len(asked) == 2, text
-print("card: never given to an agent, with or without a purpose, and nobody is asked")
+text, prompts = run(TOKEN, "get_detail", {"name": "shop-card"}, answer="accept")
+assert "4111" not in text and "737" not in text and "never given" in text and "checkout" in text and not asked, text
+print("card: never given to an agent, and nobody is asked")
 
 text, prompts = run(TOKEN, "get_detail", {"name": "passport2"})
 assert '"kind": "passport"' in text and "14/03/2031" in text and not prompts, text

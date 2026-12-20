@@ -15,3 +15,4 @@ These were written while building Quartermaster for one person's own assistant; 
 | [ADR-007](ADR-007-details-encrypted-at-rest-key-on-the-same-container.md) | `details.json` sealed with AES-GCM; the key in its own file on the same host, for now | accepted |
 | [ADR-008](ADR-008-approval-on-quartermasters-own-bot.md) | Approval only on Quartermaster's own Telegram bot; cards never given to an agent | accepted |
 | [ADR-009](ADR-009-kill-switch-on-the-bot.md) | A kill switch: /lock on the bot refuses every agent request until /unlock | accepted |
+| [ADR-010](ADR-010-tap-details-placeholder-only.md) | Tap Details are never given to an agent: `get_detail` refuses them; they are only filled through Placeholders | accepted |

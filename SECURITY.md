@@ -12,7 +12,7 @@ Quartermaster is built for one person and a few agents on a home network.
 
 **Defended against:**
 
-- **A prompt-injected agent.** An email or web page tricks the agent into asking for a Detail, or into sending one somewhere. Tap Details need your tap on Quartermaster's own bot, and the approval names the agent, the Detail, the agent's stated purpose and, for a fill, the recipients. Cards are never given to an agent.
+- **A prompt-injected agent.** An email or web page tricks the agent into asking for a Detail, or into sending one somewhere. Tap Details are never given to an agent, only filled into a message after your tap on Quartermaster's own bot, and the approval names the agent, the Detail and the recipients. Cards are never given to an agent.
 - **A compromised agent host.** Something else running beside the agent reads its tokens or impersonates it. It can't approve: only a tap from your Telegram account, on a request id Quartermaster made, releases a Tap Detail. It gets Open Details, which you chose to make available without approval.
 - **A copied `details.json`.** It is sealed with AES-GCM; without `details.key` it is useless, and tampering is detected.
 - **Values leaking through output.** Values are never logged (the code refuses), never put in the web page's HTML, and never returned by `list_details` or `ls`.
@@ -28,7 +28,7 @@ Quartermaster is built for one person and a few agents on a home network.
 These are open, and listed so you can judge them. Fixes are on the [roadmap](docs/ROADMAP.md).
 
 - **Open Details have no approval at all.** Anything holding the agent's MCP token gets them. Make a Detail Open only if that's acceptable.
-- **A value given by `get_detail` stays where the agent puts it:** in its context, its chat history, its provider. Prefer Placeholders.
+- **An Open Detail given by `get_detail` stays where the agent puts it:** in its context, its chat history, its provider. Make a Detail Tap if that matters; Tap Details are never returned ([ADR-010](docs/adr/ADR-010-tap-details-placeholder-only.md)).
 - **The log is not tamper-evident.** It's a plain append-only file; root can edit it.
 - **No per-agent scoping.** Every agent with a token can see and ask for every Detail.
 - **No leases.** Tokens don't expire; you revoke one by minting a new token for that agent. In an incident, send /lock to the bot first ([ADR-009](docs/adr/ADR-009-kill-switch-on-the-bot.md)).
@@ -39,7 +39,7 @@ These are open, and listed so you can judge them. Fixes are on the [roadmap](doc
 
 ## In scope
 
-- Any way to get a Tap Detail, or any card field, without your tap on the bot.
+- Any way to get a Tap Detail or any card field into an agent's context, or filled into a message without your tap on the bot.
 - Any way to get anything from Quartermaster while it is locked, or to lock or unlock it without your Telegram account or root.
 - Any way to make a value appear in the log, the web page, `list_details`, `ls` or an error message.
 - Using the MCP token on `/fill` or `/redact`, or the fill token on the MCP tools.

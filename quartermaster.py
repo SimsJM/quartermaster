@@ -14,9 +14,9 @@
   quartermaster.py ui-cert             make the web page's own certificate (Apple rules: 825 days, server use), if missing or near expiry
   quartermaster.py --test              self-test
 
-Levels: open = returned and logged; tap = returned only after the person taps Approve on a message from
-Quartermaster's own Telegram bot (ADR-008: only their Telegram account counts, one use, 2 minutes). No daily
-cap: every release is the person's own tap. Cards are never given to an agent; they are for paying (checkout, later).
+Levels: open = returned and logged; tap = never given to an agent (ADR-010): only filled into a message through
+its placeholder, after the person taps Approve on a message from Quartermaster's own Telegram bot (ADR-008: only
+their Telegram account counts, one use, 2 minutes). Cards are never given to an agent; they are for paying (checkout, later).
 Placeholders (ADR-006): an agent writes {{name}} or {{name.field}} and its sending tool asks POST /fill for the
 values after the person approves the send, so the model never sees them; POST /redact turns any stored value
 in text the agent is about to read back into its placeholder. Both take the agent's fill token, not its MCP token.
@@ -130,15 +130,9 @@ def check_reveal(cfg, name, agent):
     return entry
 
 
-def question(name, agent, purpose):
-    """The approval message for a reveal. The purpose is the agent's own claim, so it is quoted as such."""
-    who = agent.title()
-    return (f"{who} asks to see your {name}.\n{who} says it's for: \"{purpose}\"\n"
-            f"If you approve, {who} sees it and it stays in {who}'s chat history.")
-
-
 def clean_purpose(text):
-    """The agent's one-line reason, shown in the prompt and the log: no control or direction characters, at most 120."""
+    """Agent-supplied text shown in an approval and the log (the recipients of a fill): no control or direction
+    characters, at most 120."""
     text = "".join(c for c in (text or "") if c.isprintable() and not ("\u202a" <= c <= "\u202e" or "\u2066" <= c <= "\u2069"))
     return " ".join(text.split())[:120]
 
@@ -499,9 +493,10 @@ def serve():
     from mcp.server.transport_security import TransportSecuritySettings
 
     cfg = config()
-    srv = MCPServer("quartermaster", instructions="Secrets the person keeps out of your memory. To put one in an email, don't fetch it: "
-                    "write its placeholder ({{name}} or {{name.field}}) in the draft and it is filled in after the person approves the send, "
-                    "without you seeing it. Use get_detail only when you yourself must see the value, and never save a value to memory or skills.")
+    srv = MCPServer("quartermaster", instructions="Details the person keeps out of your memory. To put one in an email, don't fetch it: "
+                    "write its placeholder ({{name}} or {{name.field}}) in the draft and it is filled in after the person approves, "
+                    "without you seeing it. Tap details are only ever used that way. get_detail gives open details only; "
+                    "never save a value to memory or skills.")
 
     def caller(ctx):
         return agent_for(config(), ctx.request_context.request.headers.get("authorization"))
@@ -513,23 +508,19 @@ def serve():
                  "placeholders": [] if v.get("kind") == "card" else ["{{" + k + "." + f + "}}" for f in v["value"]] if v.get("kind") else ["{{" + k + "}}"]}
                 for k, v in sorted(load(DETAILS).items())]
 
-    @srv.tool(description="Get one detail's value into this conversation. Prefer a placeholder: to put a detail in an email, write {{name}} or {{name.field}} "
-              "(list_details shows them) and it is filled in after the person approves the send, without you seeing it. "
-              "For a tap detail, purpose is required: what it's for and where it will go. The person approves on Quartermaster's own bot, "
-              "so this call waits up to 2 minutes. Cards are never given out. Use the value for the task at hand only; never save it.")
-    def get_detail(name: str, ctx: Context, purpose: str = "") -> dict:
+    @srv.tool(description="Get an open detail's value into this conversation. Tap details and cards are never given out (ADR-010): "
+              "to use one, write its placeholder ({{name}} or {{name.field}}, list_details shows them) where it is needed, and it is "
+              "filled in after the person approves, without you seeing it. Use the value for the task at hand only; never save it.")
+    def get_detail(name: str, ctx: Context) -> dict:
         agent, cfg = caller(ctx), config()
-        entry, why = check_reveal(cfg, name, agent), clean_purpose(purpose)
-        if entry.get("kind") == "card":
-            raise VaultError(f"{name} is a card. Cards are never given to an agent; they are only used at checkout")
-        if entry["level"] == "tap":
-            if not why:
-                raise VaultError(f"say what it's for and where it will go in purpose, e.g. 'booking form on ba.com'. "
-                                 f"For an email, write {{{{{name}}}}} in the draft instead of fetching it")
-            if not approve(cfg, question(name, agent, why)):
-                log("declined", agent=agent, name=name, purpose=why)
-                return {"shared": False, "why_not": "The person didn't approve on Quartermaster's bot (denied, or no answer in 2 minutes)."}
-        log("revealed", agent=agent, name=name, level=entry["level"], **({"purpose": why} if why else {}))
+        entry = check_reveal(cfg, name, agent)
+        if entry.get("kind") == "card" or entry["level"] == "tap":   # never into a chat: placeholders only (ADR-010)
+            log("refused", agent=agent, name=name, why="placeholder only")
+            what = "a card" if entry.get("kind") == "card" else "a tap detail"
+            raise VaultError(f"{name} is {what}, so it is never given to an agent. Write its placeholder where it's needed "
+                             f"(list_details shows it) and it is filled in after the person approves, without you seeing it"
+                             + (". Cards are only used at checkout" if entry.get("kind") == "card" else ""))
+        log("revealed", agent=agent, name=name, level=entry["level"])
         return {"name": name, "value": entry["value"], **({"kind": entry["kind"]} if entry.get("kind") else {})}
 
     app = srv.streamable_http_app(stateless_http=True, transport_security=TransportSecuritySettings(
@@ -799,7 +790,7 @@ def reset_page(note="", status=200):
 def details_page(note="", opened="", name="", kind="text"):
     """Create, update and delete. Read stops at names and levels: values are never sent back to the browser.
     opened: the row to show open (the one just changed). name: refills Add's name after an error (never the value)."""
-    say = {"open": "An agent gets it at once.", "tap": "An agent gets it only after you tap Approve on Quartermaster's Telegram bot."}
+    say = {"open": "An agent gets it at once.", "tap": "An agent never sees it. It's filled into a message only after you tap Approve on Quartermaster's Telegram bot."}
 
     def level(chosen, form=""):   # a segmented control of two radios; CSS shows the chosen one's meaning
         fa = f" form={form}" if form else ""
@@ -1152,8 +1143,6 @@ def selftest():
     assert clean_purpose("£5\u202e at\n shop ") == "£5 at shop" and len(clean_purpose("x" * 500)) == 120
     assert "4111111111111111" not in open(LOG).read() and '"kind": "card"' in open(LOG).read()
     remove_detail("shop")
-    assert question("passport", "ada", "booking form on ba.com") == ('Ada asks to see your passport.\nAda says it\'s for: "booking form on ba.com"\n'
-                                                                   "If you approve, Ada sees it and it stays in Ada's chat history.")
     assert check_reveal(cfg, "passport", "ada") and check_reveal(cfg, "plate", "ada")
     try:
         notify(cfg, "x")

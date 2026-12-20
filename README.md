@@ -14,9 +14,9 @@
   <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-orange">
 </p>
 
-Quartermaster is a small, self-hosted vault for the personal data your AI agents need but shouldn't keep: a passport number, a driving licence, an address, a number plate, a payment card. It runs on its own host, apart from the agents. An agent asks for a **Detail** by name over [MCP](https://modelcontextprotocol.io). An **Open** Detail is given at once. A **Tap** Detail is released only after you tap **Approve** on a message from Quartermaster's own Telegram bot. The agent's chat can't approve anything. Every request and decision is logged, never the value.
+Quartermaster is a small, self-hosted vault for the personal data your AI agents need but shouldn't keep: a passport number, a driving licence, an address, a number plate, a payment card. It runs on its own host, apart from the agents. Each **Detail** is **Open** (an agent may read it, logged) or **Tap** (an agent never sees it). Every request and decision is logged, never the value.
 
-Better still, an agent doesn't need to see a value at all. It writes a **Placeholder** such as `{{passport.number}}` in a draft, and the agent's sending tool asks Quartermaster to fill it in at the moment the message leaves, after you approve. Mail the agent reads back comes through **Redact**, so a sent copy or a quoted reply shows the Placeholder again, not the value.
+To use a Tap Detail, an agent never sees the value. It writes a **Placeholder** such as `{{passport.number}}` in a draft, and the agent's sending tool asks Quartermaster to fill it in at the moment the message leaves, after you tap **Approve** on a message from Quartermaster's own Telegram bot. The agent's chat can't approve anything. Mail the agent reads back comes through **Redact**, so a sent copy or a quoted reply shows the Placeholder again, not the value.
 
 <p align="center">
   <img src="docs/img/details-light.png" alt="The web page: five Details (a driving licence, an address, a passport, a number plate and a card), each with its Level, and the Add form below. No value is ever shown." width="760">
@@ -62,8 +62,9 @@ So I built Quartermaster, for myself first. It's small on purpose: one Python fi
 ## Features
 
 - **Agents ask, never hold.** Quartermaster runs on its own host. Agents reach it over HTTPS with a per-agent token, from listed addresses only.
-- **Approval only you can give.** A Tap Detail is released only when you tap **Approve** on a message from Quartermaster's own Telegram bot, from your own account, for that request. Each request id is random, works once and expires after 2 minutes. No answer means no. See [ADR-008](docs/adr/ADR-008-approval-on-quartermasters-own-bot.md).
-- **The approval says who, what and why.** "Ada asks to see your passport. Ada says it's for: "booking form on example.com"." The purpose is quoted as the agent's claim, not presented as fact.
+- **Tap Details never reach an agent.** `get_detail` refuses them; they are only filled in through Placeholders. See [ADR-010](docs/adr/ADR-010-tap-details-placeholder-only.md).
+- **Approval only you can give.** A Tap Detail is filled in only when you tap **Approve** on a message from Quartermaster's own Telegram bot, from your own account, for that request. Each request id is random, works once and expires after 2 minutes. No answer means no. See [ADR-008](docs/adr/ADR-008-approval-on-quartermasters-own-bot.md).
+- **The approval says who, what and where.** "Ada wants to send your passport to bookings@hotel.example (an email Ada won't see the values in)." It names the agent, the Detail and the recipients.
 - **Placeholders.** An agent writes `{{passport.number}}` and its sending tool fills it in after you approve, so the value never enters the model's context, chat history or provider. For a Tap Detail, the approval names the recipients. See [ADR-006](docs/adr/ADR-006-placeholders-filled-at-the-point-of-sending.md).
 - **Redact.** Text the agent is about to read (mail, for instance) comes back with stored values turned into their Placeholders, ignoring spaces, dashes and case.
 - **A kill switch.** Send **/lock** to the bot and every agent request is refused, and anything waiting for approval is denied, until you send **/unlock**. It survives a restart. See [ADR-009](docs/adr/ADR-009-kill-switch-on-the-bot.md).
@@ -98,7 +99,7 @@ sequenceDiagram
     Note over Agent: The model only ever saw {{passport.number}}
 ```
 
-An agent that truly needs to see a value calls `get_detail(name, purpose)` instead. For a Tap Detail the call waits for your tap on the bot, and the approval message warns that the value will stay in the agent's chat history.
+An agent can read an **Open** Detail with `get_detail(name)`. A Tap Detail or a card is never returned: the call is refused and points the agent at the Placeholder.
 
 ## Requirements
 
@@ -187,7 +188,7 @@ The agent gets two tools:
 | Tool | What it does |
 |---|---|
 | `list_details()` | Names, Levels, kinds and each Detail's Placeholders. Never values. |
-| `get_detail(name, purpose)` | One Detail's value into the conversation. `purpose` is required for a Tap Detail: what it's for and where it will go. Waits up to 2 minutes for your tap. Cards are refused. |
+| `get_detail(name)` | An Open Detail's value into the conversation. Tap Details are refused, pointing at their Placeholder. Cards are refused. |
 
 To add an agent on another address, add its IP to `allow_from` in `config.json` and to the nftables rule (`setup.sh` writes the rule for one IP).
 

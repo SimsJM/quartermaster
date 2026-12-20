@@ -10,7 +10,7 @@ The product is called **Quartermaster**. Use the terms in `GLOSSARY.md` and avoi
 - A value is never logged, put in HTML, returned by `list_details` or `ls`, or put in an error message.
 - Only a tap on Quartermaster's own Telegram bot, from `notify.chat_id`, on a request id made by `approve()`, releases a Tap Detail. Never add another way.
 - While `locked()` is true, no agent request gets past `guard()` and `approve()` asks nothing. Only the owner (bot) or root (CLI) locks or unlocks.
-- Cards are never returned by `get_detail` or `/fill`, and never matched by `/redact`.
+- `get_detail` returns Open Details only: never a Tap Detail or a card (ADR-010). Cards are never filled by `/fill` and never matched by `/redact`.
 - The web page has no JavaScript and no external files; icons are inline SVG.
 - Design decisions go in `docs/adr/` (next free number, from `_template.md`); user-visible changes go under "Unreleased" in `CHANGELOG.md`.
 
