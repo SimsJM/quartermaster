@@ -7,6 +7,7 @@
   quartermaster.py ls                  names and levels, never values
   quartermaster.py token AGENT         mint a token for an agent; prints it once (pipe it straight to the agent)
   quartermaster.py token AGENT fill    mint the agent's fill token: for its sending tools, never its model (ADR-006)
+  quartermaster.py token scout ask     mint Scout's token: it can ask the person things on the bot, and nothing else (ADR-012)
   quartermaster.py lock | unlock      the kill switch (ADR-009): while locked every agent request is refused; also /lock on the bot
   quartermaster.py verify-log [FILE]  check the log's hash chain, and the witnessed heads in FILE if given (ADR-011)
   quartermaster.py encrypt             encrypt details.json if it is still plain (setup runs it; ADR-007)
@@ -235,11 +236,11 @@ def verify_log(witnessed=()):
                      else "; no witnessed heads given"))
 
 
-def clean_line(text):
+def clean_line(text, most=120):
     """Agent-supplied text shown in an approval and the log (the recipients of a fill): no control or direction
-    characters, at most 120."""
+    characters, and cut to `most`."""
     text = "".join(c for c in (text or "") if c.isprintable() and not ("\u202a" <= c <= "\u202e" or "\u2066" <= c <= "\u2069"))
-    return " ".join(text.split())[:120]
+    return " ".join(text.split())[:most]
 
 
 # --- placeholders (ADR-006) ----------------------------------------------------------------------------
@@ -461,7 +462,7 @@ def notify(cfg, text):
 # The agent's chat can't approve anything: only a tap on this bot's message, from the person's own Telegram
 # account (chat_id), on a request id made here (random, one use, APPROVE_SECONDS) counts.
 APPROVE_SECONDS = 120
-PENDING = {}   # request id -> {"done": Event, "ok": bool}; this process only
+PENDING = {}   # request id -> {"done": Event, "act": the button tapped, "buttons": letter -> label}; this process only
 
 
 def tg(cfg, method, **params):
@@ -478,33 +479,107 @@ def tg(cfg, method, **params):
     return out["result"]
 
 
+YES_NO = {"a": "Approve", "d": "Deny"}
+
+
 def approve(cfg, text, timeout=APPROVE_SECONDS, **about):
-    """Ask the person on the bot; True only if they tap Approve in time. Blocks this thread, never the server.
-    `about` (agent, name, to) goes on the log line, so each approval says what it was for."""
+    """Ask the person on the bot; True only if they tap Approve in time."""
+    return ask_person(cfg, text, YES_NO, timeout, "not shared", **about) == "a"
+
+
+def ask_person(cfg, text, buttons, timeout, otherwise, **about):
+    """Ask the person on the bot; the letter of the button they tap in time, or "d". Blocks this thread, never the
+    server. `about` (agent, name, to) goes on the log line, so each approval says what it was for."""
     if locked():
         log("approval", outcome="locked", **about)
-        return False
+        return "d"
     rid = secrets.token_urlsafe(16)
-    PENDING[rid] = {"done": threading.Event(), "ok": False}
+    PENDING[rid] = {"done": threading.Event(), "act": "d", "buttons": buttons}
     try:
         try:
-            msg = tg(cfg, "sendMessage", chat_id=cfg["notify"]["chat_id"], text=text,
-                     reply_markup={"inline_keyboard": [[{"text": "Approve", "callback_data": f"a:{rid}"}, {"text": "Deny", "callback_data": f"d:{rid}"}]]})
+            msg = tg(cfg, "sendMessage", chat_id=cfg["notify"]["chat_id"], text=text, link_preview_options={"is_disabled": True},
+                     reply_markup={"inline_keyboard": [[{"text": label, "callback_data": f"{act}:{rid}"} for act, label in buttons.items()]]})
         except Exception as e:   # Telegram down, no bot, a timeout: nobody was asked, so nothing is shared
             log("approval", outcome="not sent", why=type(e).__name__, **about)
-            return False
+            return "d"
         answered = PENDING[rid]["done"].wait(timeout)
-        ok = answered and PENDING[rid]["ok"] and not locked()
+        act = PENDING[rid]["act"] if answered and not locked() else "d"
     finally:
         PENDING.pop(rid, None)
     try:
-        tg(cfg, "editMessageText", chat_id=cfg["notify"]["chat_id"], message_id=msg["message_id"],
-           text=f"{text}\n\n" + (f"Approved {datetime.datetime.now(datetime.timezone.utc):%H:%M} UTC." if ok
-                                                      else "Denied." if answered else "No answer in time: not shared."))
+        tg(cfg, "editMessageText", chat_id=cfg["notify"]["chat_id"], message_id=msg["message_id"], link_preview_options={"is_disabled": True},
+           text=f"{text}\n\n" + (f"{'Approved' if act == 'a' else buttons[act]} {datetime.datetime.now(datetime.timezone.utc):%H:%M} UTC." if act != "d"
+                                 else "Denied." if answered else f"No answer in time: {otherwise}."))
     except Exception:
         pass   # the decision stands even if the message can't be updated
-    log("approval", outcome="approved" if ok else "denied" if answered else "expired", **about)
-    return ok
+    log("approval", outcome="approved" if act != "d" else "denied" if answered else "expired", **about,
+        **({"answer": buttons[act]} if len(buttons) > 2 and act != "d" else {}))
+    return act
+
+
+# --- asking for Scout (ADR-012) --------------------------------------------------------------------
+# Scout, a browsing server, sends its approvals here so the person has one bot. Its token only asks: it can't
+# reach the tools, a Detail or a fill. The person's answer goes back to Scout and releases nothing here.
+SCOUT_BUTTONS = {"once": ("a", "Open once"), "always": ("w", "Always allow this site"), "no": ("d", "Deny")}
+SCOUT_WAITING = threading.BoundedSemaphore(3)   # shortcut: shared by every Agent, make it per Agent if they crowd each other out
+
+
+def scout_request(req):
+    """Scout's approver spec, version 1: the message for the person, the buttons and the log fields, or VaultError."""
+    def text(name, most, least=0):
+        v = req.get(name)
+        if not isinstance(v, str) or not least <= len(v) <= most:
+            raise VaultError(f"{name} is missing or too long")
+        return v
+    def visible(t):   # a hidden character must not hide what is being approved
+        return "".join(c if c.isprintable() else f"\\u{{{ord(c):x}}}" for c in t)
+    if not isinstance(req, dict) or req.get("version") != 1:
+        raise VaultError("only version 1 is supported")
+    text("id", 100, 1)
+    agent, action, url, typed = clean_line(text("agent", 40, 1)), req.get("action"), text("url", 2000, 1), text("text", 500)
+    reason, seconds, answers = clean_line(text("reason", 1000), 300) or "nothing", req.get("seconds"), req.get("answers")
+    try:
+        host = urllib.parse.urlsplit(url).hostname
+    except ValueError:
+        host = None
+    if not host or not url.startswith(("http://", "https://")) or not url.isascii() or not url.isprintable() or " " in url:
+        raise VaultError("url isn't a web address")
+    if type(seconds) is not int or not 10 <= seconds <= 600:
+        raise VaultError("seconds must be 10 to 600")
+    if not isinstance(answers, list) or not {"once", "no"} <= set(map(str, answers)) <= set(SCOUT_BUTTONS):
+        raise VaultError("answers must be once, no and maybe always")
+    buttons = dict(SCOUT_BUTTONS[a] for a in SCOUT_BUTTONS if a in answers)
+    if action == "open":
+        lines = [f"{agent} wants to open a page it wasn't shown.", f"Site: {host}", f"URL: {url}"]
+        if "always" in answers:
+            site = text("site", 253, 1)
+            if host != site and not host.endswith(f".{site}"):
+                raise VaultError("site doesn't match url")
+            lines.append(f"Always allowing {site} means it may be sent anything {agent} knows.")
+    elif action == "type" and typed and "always" not in answers:
+        buttons["a"] = "Type it"
+        lines = [f"{agent} wants to type on a page. The site can read it at once.", f"Site: {host}", f"Page: {url}", f"Text: {visible(typed)}"]
+    else:
+        raise VaultError("action must be open, or type with text and no always")
+    lines += [f'{agent} says (its own words, not checked): "{reason}"', f"No answer in {seconds} seconds counts as no."]
+    message = "\n\n".join(lines)
+    if len(message) > 4000:   # Telegram's limit is 4096, and the outcome is added later
+        raise VaultError("too long to show in full")
+    return message, buttons, seconds, {"agent": agent, "action": action, "to": host}
+
+
+def ask_for_scout(cfg, req):
+    """The person's answer in the approver spec's form. Anything but a tap in time is a no."""
+    message, buttons, seconds, about = scout_request(req)
+    act = "d"
+    if SCOUT_WAITING.acquire(blocking=False):
+        try:
+            act = ask_person(cfg, message, buttons, seconds, "Scout was told no", via="scout", **about)
+        finally:
+            SCOUT_WAITING.release()
+    else:
+        log("approval", outcome="not sent", why="too many waiting", via="scout", **about)
+    return {"version": 1, "id": req["id"], "answer": next(a for a, (letter, _) in SCOUT_BUTTONS.items() if letter == act)}
 
 
 # --- the kill switch (ADR-009) ---------------------------------------------------------------------
@@ -566,10 +641,10 @@ def handle_update(cfg, update):
     act, _, rid = (cq.get("data") or "").partition(":")
     p = PENDING.get(rid)
     mine = str(cq.get("from", {}).get("id")) == me and str(cq.get("message", {}).get("chat", {}).get("id")) == me
-    if mine and p and act in ("a", "d") and not p["done"].is_set() and not locked():
-        p["ok"] = act == "a"
+    if mine and p and act in p["buttons"] and not p["done"].is_set() and not locked():
+        p["act"] = act
         p["done"].set()
-        note = "Approved" if act == "a" else "Denied"
+        note = "Denied" if act == "d" else "Approved"
     else:
         note = "Not yours, or no longer waiting"
         log("approval", outcome="ignored", why="not the person" if not mine else "unknown or used request")
@@ -650,7 +725,8 @@ def serve():
         await send({"type": "http.response.body", "body": body if isinstance(body, bytes) else json.dumps(body).encode()})
 
     async def placeholders(scope, receive, send, agent):
-        """POST /fill {texts, to, preview} and /redact {texts}: for the agent's sending tools, never its model (ADR-006)."""
+        """POST /fill {texts, to, preview} and /redact {texts}: for the agent's sending tools, never its model (ADR-006).
+        POST /ask: for Scout (ADR-012)."""
         body = b""
         while True:
             m = await receive()
@@ -661,6 +737,11 @@ def serve():
                 break
         try:
             req = json.loads(body or b"{}")
+            import anyio   # fill and ask may wait for the person's tap: off the event loop
+            if scope["path"] == "/ask":
+                if scope["method"] != "POST":
+                    raise VaultError("POST a JSON object")
+                return await reply(send, 200, await anyio.to_thread.run_sync(lambda: ask_for_scout(config(), req)))
             texts = req.get("texts")
             if scope["method"] != "POST" or not isinstance(texts, list) or not all(isinstance(t, str) for t in texts):
                 raise VaultError("POST a JSON object with texts: a list of strings")
@@ -668,7 +749,6 @@ def serve():
                 return await reply(send, 200, {"texts": redact_texts(texts)})
             if not str(req.get("to", "")).strip():
                 raise VaultError("say where the message goes in to")
-            import anyio   # fill may wait for the person's tap: off the event loop
             out = await anyio.to_thread.run_sync(lambda: fill_texts(config(), agent, texts, str(req["to"]), preview=bool(req.get("preview"))))
             return await reply(send, 200, out)
         except (VaultError, ValueError) as e:
@@ -676,13 +756,14 @@ def serve():
 
     async def guard(scope, receive, send):
         """Only listed addresses with a known token get past this; everything else is a logged 403.
-        MCP takes the agent's token; /fill and /redact take its separate fill token, and neither works for the other."""
+        MCP takes the agent's token, /fill and /redact its separate fill token, and /ask Scout's: none works for another."""
         if scope["type"] == "http":
             cfg = config()   # read per request: a new or revoked token takes effect without a restart
             ip = (scope.get("client") or ("", 0))[0]
             auth = dict(scope["headers"]).get(b"authorization", b"").decode("latin-1")
-            filler = scope["path"] in ("/fill", "/redact")
-            agent = agent_for({"agents": cfg.get("fillers", {})}, auth) if filler else agent_for(cfg, auth)
+            kind = {"/fill": "fillers", "/redact": "fillers", "/ask": "askers"}.get(scope["path"], "agents")
+            filler = kind != "agents"
+            agent = agent_for({"agents": cfg.get(kind, {})}, auth)
             if ip not in cfg["allow_from"] or agent is None:
                 log("refused", ip=ip, why="address" if ip not in cfg["allow_from"] else "token")
                 return await reply(send, 403, b"forbidden")
@@ -1158,13 +1239,13 @@ def cli(args):
     elif args == ["ls"]:
         for k, v in sorted(load(DETAILS).items()):
             print(f"{k}\t{v['level']}" + (f"\t{summary(v['kind'], v['value'])}" if v.get("kind") else ""))
-    elif args[:1] == ["token"] and (len(args) == 2 or args[2:] == ["fill"]):
-        token, kind = secrets.token_urlsafe(32), "fillers" if args[2:] == ["fill"] else "agents"
+    elif args[:1] == ["token"] and (len(args) == 2 or args[2:] in (["fill"], ["ask"])):
+        token, kind = secrets.token_urlsafe(32), {"fill": "fillers", "ask": "askers"}.get(args[-1] if len(args) == 3 else "", "agents")
         c = load(CONFIG)
         c[kind] = {h: a for h, a in c.get(kind, {}).items() if a != args[1]}   # one token per agent and kind: a new one replaces the old
         c[kind][digest(token)] = args[1]
         save(CONFIG, c)
-        log("token", agent=args[1], **({"kind": "fill"} if kind == "fillers" else {}))
+        log("token", agent=args[1], **({"kind": args[2]} if len(args) == 3 else {}))
         print(token)
     elif args in (["lock"], ["unlock"]):
         set_lock(args == ["lock"], "cli")

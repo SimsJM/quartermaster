@@ -17,3 +17,4 @@ These were written while building Quartermaster for one person's own assistant; 
 | [ADR-009](ADR-009-kill-switch-on-the-bot.md) | A kill switch: /lock on the bot refuses every agent request until /unlock | accepted |
 | [ADR-010](ADR-010-tap-details-placeholder-only.md) | Tap Details are never given to an agent: `get_detail` refuses them; they are only filled through Placeholders | accepted |
 | [ADR-011](ADR-011-hash-chained-log-with-a-witness.md) | The log is hash-chained and its latest hash is sent to an outside witness (a Gotify app token: post, never delete); checked off the host | accepted |
+| [ADR-012](ADR-012-ask-for-scout.md) | Quartermaster asks the person for Scout, a browsing server, with a token that can only ask | proposed |
