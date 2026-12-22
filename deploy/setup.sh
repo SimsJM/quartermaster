@@ -10,7 +10,7 @@ D=/opt/quartermaster E=/etc/quartermaster IP=$(hostname -I | awk '{print $1}')
 
 # The virtualenv, pinned to requirements.lock. pip runs every time, so an update to the lock reaches the server
 [ -x $D/bin/python ] || { apt-get update -q >/dev/null && apt-get install -y -q python3-venv openssl nftables >/dev/null && python3 -m venv $D; }
-$D/bin/pip install -q -r /root/requirements.lock
+$D/bin/python -m pip install -q -r /root/requirements.lock   # -m: works even if the venv was moved
 install -m 755 /root/quartermaster.py $D/quartermaster.py
 printf '#!/bin/sh\nexec %s/bin/python -I %s/quartermaster.py "$@"\n' $D $D > /usr/local/bin/quartermaster
 chmod 755 /usr/local/bin/quartermaster

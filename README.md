@@ -11,7 +11,7 @@
   <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-blue"></a>
   <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-blue">
   <img alt="MCP 2026-07-28" src="https://img.shields.io/badge/MCP-2026--07--28-blue">
-  <img alt="Version 1.0.0" src="https://img.shields.io/badge/version-1.0.0-blue">
+  <img alt="Version 1.0.1" src="https://img.shields.io/badge/version-1.0.1-blue">
 </p>
 
 Quartermaster is a small, self-hosted vault for the personal data your AI agents need but shouldn't keep: a passport number, a driving licence, an address, a number plate, a payment card. It runs on its own host, apart from the agents. Each **Detail** is **Open** (an agent may read it, logged) or **Tap** (an agent never sees it). Every request and decision is logged, never the value.

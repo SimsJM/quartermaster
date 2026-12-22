@@ -4,6 +4,12 @@ All notable changes to Quartermaster are listed here. The format follows [Keep a
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-22
+
+### Fixed
+
+- `setup.sh` runs pip as `python -m pip`, so an update works when the virtualenv was created under another path and moved (its `pip` script points at the old path).
+
 ## [1.0.0] - 2026-12-22
 
 Version 1: complete for its scope (Details kept apart from agents, filled into messages after the owner's tap, a kill switch and a tamper-evident log). Checkout, so an agent can pay with a stored card, is the next version.
