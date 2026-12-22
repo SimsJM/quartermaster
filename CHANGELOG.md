@@ -4,6 +4,8 @@ All notable changes to Quartermaster are listed here. The format follows [Keep a
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-22
+
 ### Added
 
 - `examples/send_email.py`: a working sending tool for email, standard library only. It previews, asks the owner, has Quartermaster fill after the bot's tap, sends over SMTP and gives the agent only "sent" or "not sent". The end-to-end test drives it against a real server.
