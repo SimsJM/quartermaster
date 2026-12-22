@@ -6,7 +6,7 @@ The product is called **Quartermaster**. Use the terms in `GLOSSARY.md` and avoi
 
 ## Rules that must hold
 
-- `quartermaster.py` stays one file. Tests: `python -I quartermaster.py --test`, `python -I tests/test_e2e.py quartermaster.py`, `python -I tests/test_ui.py quartermaster.py`. All three must pass.
+- `quartermaster.py` stays one file. Tests: `python -I tests/test_unit.py quartermaster.py`, `python -I tests/test_e2e.py quartermaster.py`, `python -I tests/test_ui.py quartermaster.py`. All three must pass.
 - A value is never logged, put in HTML, returned by `list_details` or `ls`, or put in an error message.
 - Only a tap on Quartermaster's own Telegram bot, from `notify.chat_id`, on a request id made by `approve()`, releases a Tap Detail. Never add another way.
 - While `locked()` is true, every MCP tool refuses (in `caller()`; the connection stays up), `/fill` and `/redact` get 423 in `guard()`, and `approve()` asks nothing. Only the owner (bot) or root (CLI) locks or unlocks.

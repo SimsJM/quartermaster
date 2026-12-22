@@ -16,12 +16,12 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.lock
 Run all three before you open a pull request. They must all pass:
 
 ```bash
-.venv/bin/python -I quartermaster.py --test
+.venv/bin/python -I tests/test_unit.py quartermaster.py
 .venv/bin/python -I tests/test_e2e.py quartermaster.py
 .venv/bin/python -I tests/test_ui.py quartermaster.py
 ```
 
-The self-test covers the logic. The two round-trip tests run the real server over HTTPS with a throwaway config and Telegram faked. Every new rule gets a check in one of them, next to the checks for the rule it sits beside.
+The unit tests cover the logic. The two round-trip tests run the real server over HTTPS with a throwaway config and Telegram faked. Every new rule gets a check in one of them, next to the checks for the rule it sits beside.
 
 ## Rules
 

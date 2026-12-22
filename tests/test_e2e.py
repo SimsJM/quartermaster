@@ -159,6 +159,54 @@ raw = open(V.DETAILS).read()
 assert "AB12" not in raw and "123456789" not in raw and "4111" not in raw and '"sealed"' in raw
 print("details.json is encrypted")
 
+# examples/send_email.py, the example sending tool, against this server
+os.environ.update(QUARTERMASTER_URL=f"https://127.0.0.1:{port}", QUARTERMASTER_FILL_TOKEN=FILL, QUARTERMASTER_CERT=f"{tmp}/cert.pem",
+                  SMTP_HOST="smtp.test", SMTP_USER="u", SMTP_PASSWORD="p", MAIL_FROM="me@test")
+spec = importlib.util.spec_from_file_location("send_email", os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "examples", "send_email.py"))
+mail = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mail)
+sent, shown = [], []
+owner = lambda yes: lambda summary: shown.append(summary) or yes
+deliver = lambda *m: sent.append(m)
+body = "Passport: {{passport}}. Plate: {{plate}}."
+n = len(asked)
+assert mail.send_email("bookings@hotel.example", "Booking", body, owner(False), deliver) == "not sent" and not sent and len(asked) == n, \
+    "the owner's own no: nothing filled, nothing asked on the bot, nothing sent"
+assert "{{passport}} (tap)" in shown[-1] and "123456789" not in shown[-1], shown[-1]
+answers.append(False)
+try:
+    mail.send_email("bookings@hotel.example", "Booking", body, owner(True), deliver)
+    raise AssertionError("a Deny on the bot must refuse")
+except RuntimeError as e:
+    assert "not approved" in str(e) and not sent, e
+answers.append(True)
+result = mail.send_email("bookings@hotel.example", "Booking", body, owner(True), deliver)
+assert result == "sent" and sent == [("bookings@hotel.example", "Booking", "Passport: 123456789. Plate: AB12 CDE.")], (result, sent)
+assert mail.for_the_model(["Copy: 123456789"]) == ["Copy: {{passport}}"]
+class FakeSMTP:   # smtp_deliver builds a real message and talks STARTTLS, then login, then send
+    def __init__(self, host, port, timeout):
+        self.calls = [("connect", host, port)]
+        FakeSMTP.last = self
+    def __enter__(self):
+        return self
+    def __exit__(self, *a):
+        pass
+    def starttls(self, context):
+        self.calls.append(("starttls",))
+    def login(self, user, password):
+        self.calls.append(("login", user))
+    def send_message(self, msg):
+        self.calls.append(("send", msg["To"], msg["Subject"], msg.get_content().strip()))
+mail.smtplib.SMTP = FakeSMTP
+mail.smtp_deliver("bookings@hotel.example", "Booking", "Passport: 123456789.")
+assert FakeSMTP.last.calls == [("connect", "smtp.test", 587), ("starttls",), ("login", "u"), ("send", "bookings@hotel.example", "Booking", "Passport: 123456789.")], FakeSMTP.last.calls
+try:
+    mail.smtp_deliver("a@b.example\nBcc: thief@evil.example", "Booking", "x")
+    raise AssertionError("a newline in To must not add a recipient")
+except ValueError:
+    pass
+print("example sending tool: two approvals, a no at either step sends nothing, the agent gets only 'sent'")
+
 V.set_lock(True, "test")   # the kill switch (ADR-009), over real HTTPS
 n = len(asked)
 s, r = post("/fill", FILL, {"texts": ["{{plate}}"], "to": "x@y"})

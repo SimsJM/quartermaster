@@ -20,8 +20,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -r requirements.lock
-      - name: Self-test
-        run: python -I quartermaster.py --test
+      - name: Unit tests
+        run: python -I tests/test_unit.py quartermaster.py
       - name: MCP and Placeholders over real HTTPS
         run: python -I tests/test_e2e.py quartermaster.py
       - name: Web page over real HTTPS

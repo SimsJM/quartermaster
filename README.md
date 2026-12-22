@@ -206,7 +206,7 @@ A sending tool is code you run alongside the agent (an email server, a form fill
 
 **`POST /redact`** with `{"texts": [...]}` returns the same texts with any stored value turned back into its Placeholder. Values of fewer than 5 characters and cards are not matched.
 
-Placeholders are `{{name}}` for a free-text Detail and `{{name.field}}` for a structured one (`{{home-address}}` alone joins the fields). [docs/sending-tools.md](docs/sending-tools.md) has a worked example in Python.
+Placeholders are `{{name}}` for a free-text Detail and `{{name.field}}` for a structured one (`{{home-address}}` alone joins the fields). [docs/sending-tools.md](docs/sending-tools.md) says how to write one and where it must run; [examples/send_email.py](examples/send_email.py) is a working one for email over SMTP.
 
 ## Configuration
 
@@ -245,7 +245,7 @@ The threat model, what's protected, the known limits and how to report a problem
 ```bash
 git clone https://github.com/SimsJM/quartermaster.git && cd quartermaster
 python3 -m venv .venv && .venv/bin/pip install -r requirements.lock
-.venv/bin/python -I quartermaster.py --test               # self-test
+.venv/bin/python -I tests/test_unit.py quartermaster.py   # the logic, Telegram faked
 .venv/bin/python -I tests/test_e2e.py quartermaster.py    # MCP and Placeholders over real HTTPS
 .venv/bin/python -I tests/test_ui.py quartermaster.py     # the web page over real HTTPS
 ```
