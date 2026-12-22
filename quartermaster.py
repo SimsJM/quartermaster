@@ -555,6 +555,8 @@ def scout_request(req):
             site = text("site", 253, 1)
             if host != site and not host.endswith(f".{site}"):
                 raise VaultError("site doesn't match url")
+            if "." not in site.strip("."):   # "uk" or "com" would allow a whole top-level domain with one tap
+                raise VaultError("site must be a site, not a top-level domain")
             lines.append(f"Always allowing {site} means it may be sent anything {agent} knows.")
     elif action == "type" and typed and "always" not in answers:
         buttons["a"] = "Type it"

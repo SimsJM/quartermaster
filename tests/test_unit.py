@@ -201,7 +201,7 @@ def selftest():
     threading.Thread(target=wrong).start()
     assert approve(bot, "Ada wants to fill in your pp.", timeout=0.3) is False
     for bad in ({"version": 2}, {"id": ""}, {"url": "javascript:alert(1)"}, {"url": "https://a.example/\u202e"}, {"url": "https://a.example/" + "a" * 2000},
-                {"site": "evil.example"}, {"site": "op.example"}, {"action": "pay"}, {"action": "type", "text": "x"}, {"seconds": 9999}, {"seconds": True},
+                {"site": "evil.example"}, {"site": "op.example"}, {"site": "example"}, {"action": "pay"}, {"action": "type", "text": "x"}, {"seconds": 9999}, {"seconds": True},
                 {"answers": ["always"]}, {"answers": ["once", "no", "yes"]}, {"reason": 5}, {"agent": None}):
         try:
             scout_request({**scout, **bad})
