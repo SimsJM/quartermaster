@@ -4,6 +4,27 @@ All notable changes to Quartermaster are listed here. The format follows [Keep a
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-22
+
+Version 1: complete for its scope (Details kept apart from agents, filled into messages after the owner's tap, a kill switch and a tamper-evident log). Checkout, so an agent can pay with a stored card, is the next version.
+
+### Added
+
+- CI installs Quartermaster with `setup.sh` on a fresh machine, runs it again as an update, and checks that both services answer and an agent's token reaches MCP.
+- `docs/sending-tools.md` says where a sending tool must run so the agent can't read its fill token, and how to check.
+- A hash-chained log with an outside witness. Each line's `prev` is the SHA-256 of the line before; the latest hash is sent to a Gotify app (`witness` in config) at once after approvals, fills and locks, otherwise hourly. `quartermaster verify-log` checks the chain, and the witnessed hashes in a file if given. ([ADR-011](docs/adr/ADR-011-hash-chained-log-with-a-witness.md))
+- A kill switch. Send `/lock` to Quartermaster's bot (or run `quartermaster lock`) and every MCP tool call is refused (agents stay connected, so they recover by themselves after unlocking), `/fill` and `/redact` get HTTP 423, and approvals waiting for a tap are denied, until `/unlock`. `/status` says which. The bot's `/` menu lists them. The lock survives a restart. ([ADR-009](docs/adr/ADR-009-kill-switch-on-the-bot.md))
+
+### Changed
+
+- The web page's card hint and the README say a card is kept for checkout, which isn't built yet, so nothing uses it today. The hint no longer advises on which card to use.
+- The README warns that `setup.sh` replaces the host's firewall rules, so it belongs on a host of its own.
+- `list_details` tells the agent that Tap Details and cards are only usable as placeholders, and the card hint on the web page no longer mentions a purpose (both were left from before ADR-010).
+- A fill's approval now says the destination is the sending tool's claim ("Ada's sending tool says it goes to: …"), and no longer calls every fill "an email".
+- Every `approval` log line names the agent, the Details and the destination, so each approval says what it was for.
+- Bot messages no longer start with a "Quartermaster" heading; the bot's name already says who's talking.
+- **Tap Details are never given to an agent.** `get_detail` returns Open Details only; for a Tap Detail it refuses and points the agent at the Placeholder, and nobody is asked. Its `purpose` argument is gone. The web page's Tap hint says so. ([ADR-010](docs/adr/ADR-010-tap-details-placeholder-only.md))
+
 ### Fixed
 
 - Saves to `details.json` from the web page and the command line at the same moment can no longer lose one: each load-change-save holds a file lock.
@@ -11,19 +32,6 @@ All notable changes to Quartermaster are listed here. The format follows [Keep a
 - `quartermaster lock` and `unlock` on the command line are witnessed before the command returns; before, the process ended before the background send ran, leaving them unwitnessed for up to an hour.
 - `setup.sh` installs `requirements.lock` on every run, so an update to it reaches an existing server, and runs `apt-get update` first, so a fresh container can install.
 - If Telegram can't be reached, an approval is logged as `not sent` and nothing is shared; before, the fill failed with a bare HTTP 500 and no log line.
-
-### Changed
-
-- `list_details` tells the agent that Tap Details and cards are only usable as placeholders, and the card hint on the web page no longer mentions a purpose (both were left from before ADR-010).
-- A fill's approval now says the destination is the sending tool's claim ("Ada's sending tool says it goes to: …"), and no longer calls every fill "an email".
-- Every `approval` log line names the agent, the Details and the destination, so each approval says what it was for.
-- Bot messages no longer start with a "Quartermaster" heading; the bot's name already says who's talking.
-- **Tap Details are never given to an agent.** `get_detail` returns Open Details only; for a Tap Detail it refuses and points the agent at the Placeholder, and nobody is asked. Its `purpose` argument is gone. The web page's Tap hint says so. ([ADR-010](docs/adr/ADR-010-tap-details-placeholder-only.md))
-
-### Added
-
-- A hash-chained log with an outside witness. Each line's `prev` is the SHA-256 of the line before; the latest hash is sent to a Gotify app (`witness` in config) at once after approvals, fills and locks, otherwise hourly. `quartermaster verify-log` checks the chain and any witnessed hashes given on stdin. ([ADR-011](docs/adr/ADR-011-hash-chained-log-with-a-witness.md))
-- A kill switch. Send `/lock` to Quartermaster's bot (or run `quartermaster lock`) and every MCP tool call is refused (agents stay connected, so they recover by themselves after unlocking), `/fill` and `/redact` get HTTP 423, and approvals waiting for a tap are denied, until `/unlock`. `/status` says which. The bot's `/` menu lists them. The lock survives a restart. ([ADR-009](docs/adr/ADR-009-kill-switch-on-the-bot.md))
 
 ## [0.1.0] - 2026-12-17
 

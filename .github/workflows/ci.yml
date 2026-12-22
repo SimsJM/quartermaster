@@ -28,3 +28,30 @@ jobs:
         run: python -I tests/test_ui.py quartermaster.py
       - name: setup.sh parses
         run: sh -n deploy/setup.sh
+
+  install:
+    # The README's install, run as root on a fresh runner, then run again (an update must keep the certificate)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: |
+          IP=$(hostname -I | awk '{print $1}')
+          sudo cp quartermaster.py requirements.lock /root/
+          sudo sh deploy/setup.sh "$IP" "$IP/32"
+          sudo cp /etc/quartermaster/cert.pem /tmp/cert-1.pem
+          sudo sh deploy/setup.sh "$IP" "$IP/32"
+          sudo cmp /etc/quartermaster/cert.pem /tmp/cert-1.pem
+      - name: Both services answer
+        run: |
+          IP=$(hostname -I | awk '{print $1}')
+          systemctl is-active quartermaster quartermaster-ui
+          sudo cp /etc/quartermaster/cert.pem /tmp/cert.pem && sudo chmod 644 /tmp/cert.pem
+          code() { curl -s -o /dev/null -w '%{http_code}' --cacert /tmp/cert.pem "$@"; }
+          test "$(code -X POST https://$IP:8443/mcp)" = 403                      # no token
+          TOKEN=$(sudo quartermaster token ci)
+          test "$(code -X POST https://$IP:8443/mcp -H "Authorization: Bearer $TOKEN" \
+            -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}')" = 200
+          case "$(curl -sk -o /dev/null -w '%{http_code}' https://$IP:8444/)" in 200|303) ;; *) exit 1;; esac   # the page, or its sign-in
+          sudo quartermaster ls

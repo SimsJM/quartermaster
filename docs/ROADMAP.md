@@ -1,6 +1,6 @@
 # Roadmap
 
-Quartermaster is alpha: it runs every day for one person and one or two agents. This is what's planned, roughly in order. Open an issue to discuss any of it.
+Quartermaster 1.0 runs every day for one person and one or two agents. This is what's planned, roughly in order. Open an issue to discuss any of it.
 
 ## Done
 - [x] Details with Open and Tap Levels, over MCP, for any agent with a token ([ADR-001](adr/ADR-001-separate-vault-agents-ask-never-hold.md))
@@ -23,4 +23,4 @@ Quartermaster is alpha: it runs every day for one person and one or two agents. 
 - [ ] Redact encoded forms (base64, URL-encoded)
 - [ ] Passkeys on the web page, once it has a hostname and a trusted certificate
 - [ ] Other approval channels besides Telegram
-- [ ] An independent security review before a 1.0
+- [ ] An independent security review

@@ -11,7 +11,7 @@
   <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-blue"></a>
   <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-blue">
   <img alt="MCP 2026-07-28" src="https://img.shields.io/badge/MCP-2026--07--28-blue">
-  <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-orange">
+  <img alt="Version 1.0.0" src="https://img.shields.io/badge/version-1.0.0-blue">
 </p>
 
 Quartermaster is a small, self-hosted vault for the personal data your AI agents need but shouldn't keep: a passport number, a driving licence, an address, a number plate, a payment card. It runs on its own host, apart from the agents. Each **Detail** is **Open** (an agent may read it, logged) or **Tap** (an agent never sees it). Every request and decision is logged, never the value.
@@ -22,7 +22,7 @@ To use a Tap Detail, an agent never sees the value. It writes a **Placeholder** 
   <img src="docs/img/details-light.png" alt="The web page: five Details (a driving licence, an address, a passport, a number plate and a card), each with its Level, and the Add form below. No value is ever shown." width="760">
 </p>
 
-> **Status: alpha.** Quartermaster runs every day for its author's own assistant, with one person and one or two agents. It has not had an independent security review. Read [SECURITY.md](SECURITY.md), including its known limits, before you put anything real in it.
+> **Status: 1.0.** Complete for what it sets out to do, and running every day for its author's own assistant, with one person and one or two agents. It has not had an independent security review, and checkout (paying with a stored card) isn't built yet. Read [SECURITY.md](SECURITY.md), including its known limits, before you put anything real in it.
 
 ## Contents
 
@@ -68,7 +68,7 @@ So I built Quartermaster, for myself first. It's small on purpose: one Python fi
 - **Placeholders.** An agent writes `{{passport.number}}` and its sending tool fills it in after you approve, so the value never enters the model's context, chat history or provider. For a Tap Detail, the approval names the recipients. See [ADR-006](docs/adr/ADR-006-placeholders-filled-at-the-point-of-sending.md).
 - **Redact.** Text the agent is about to read (mail, for instance) comes back with stored values turned into their Placeholders, ignoring spaces, dashes and case.
 - **A kill switch.** Send **/lock** to the bot and every agent request is refused, and anything waiting for approval is denied, until you send **/unlock**. It survives a restart. See [ADR-009](docs/adr/ADR-009-kill-switch-on-the-bot.md).
-- **Cards never go to an agent.** A card is stored for paying and is never returned by `get_detail` or filled into a message.
+- **Cards never go to an agent.** A card is kept for checkout, which isn't built yet, so nothing uses it today. It is never returned by `get_detail` or filled into a message.
 - **Kinds of Detail.** Card (number checked with Luhn, expiry, security code), passport, driving licence, address and free text, each checked as you type it, with expiry warnings.
 - **Write-only web page.** Add, replace, change Level or delete. A value goes in and never comes back out to a screen. No JavaScript, no external files, a strict Content Security Policy, light and dark.
 - **Encrypted at rest.** `details.json` is sealed with AES-GCM; the key lives in its own file. See [ADR-007](docs/adr/ADR-007-details-encrypted-at-rest-key-on-the-same-container.md).
@@ -118,6 +118,8 @@ cp /root/quartermaster-src/quartermaster.py /root/quartermaster-src/requirements
 sh /root/quartermaster-src/deploy/setup.sh <agent IP> <your subnet for the web page>
 # e.g. sh setup.sh 192.168.1.20 192.168.1.0/24
 ```
+
+> **Use a host of its own.** `setup.sh` replaces the host's firewall rules (`flush ruleset` in `/etc/nftables.conf`), so any rules already there are gone. Run it on a container or VM that does nothing else.
 
 `setup.sh` is idempotent. It creates a virtualenv in `/opt/quartermaster` pinned to `requirements.lock`, installs the `quartermaster` command, makes a self-signed certificate for the tools port and the web page's own certificate, writes nftables rules (the tools port 8443 from the agent's IP only, the web page 8444 from your subnet only) and starts two systemd services: `quartermaster` (MCP and the Placeholder endpoints) and `quartermaster-ui` (the web page). Re-run it to update: it keeps the certificates, the Details and the config.
 

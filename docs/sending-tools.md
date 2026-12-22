@@ -11,6 +11,17 @@ The pattern, for any tool:
 5. The tool sends the filled text and never returns it to the model.
 6. Anything the tool later gives the model to read (a sent copy, a reply) goes through `/redact` first.
 
+## Where the tool runs: the part that matters most
+
+The fill token is the key to every Tap Detail the owner approves. If the model can read it, the model can call `/fill` itself and read the values in the reply, and Quartermaster can't tell the difference. So the tool must run where the agent's own file, shell and code tools can't reach:
+
+- **Another user at least.** Run the tool as its own system user, with the token in a file only that user can read (`chmod 600`), and run the agent as a different user. Better: another container or VM.
+- **Not as a command the agent runs.** A script the agent starts with the token in its environment hands the agent the token. The agent should call the tool over a boundary it can't cross: an MCP server, or a small HTTP service.
+- **Not on an internet-facing browser host.** A browser that opens arbitrary pages is the box most likely to be taken over; don't keep a fill token there.
+- **Check it.** As the agent's user, try to read the token file and the tool's environment (`/proc/<pid>/environ`). Both must fail.
+
+The example below is the logic only. `approve` and `deliver` are yours: your own approval step (a button in your chat, a prompt in your agent's client) and your mail or form code.
+
 ## Example (Python, standard library only)
 
 ```python

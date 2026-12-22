@@ -395,7 +395,7 @@ def expires_on(kind, value):
 # A new kind is one entry here; the page, the checks and the agents' view follow from it.
 TYPES = {
     "card": {"label": "Card", "tap_only": True, "example": "shopping-card",
-             "hint": "Use a virtual card with a low limit set at your bank. Cards are always Tap and are never given to an agent.",
+             "hint": "Kept for checkout, which isn't built yet: nothing uses a card today. Cards are always Tap and are never given to an agent.",
              "fields": [("number", "Card number", _card_number, True), ("expiry", "Expiry (MM/YY)", _month_year, False),
                         ("cvv", "Security code", _code(3, 4, "the 3 or 4 digits on the back"), True),
                         ("postcode", "Billing postcode", _postcode, False), ("holder", "Name on card (optional)", _optional(_text(60)), False)],
