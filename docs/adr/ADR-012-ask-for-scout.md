@@ -1,6 +1,6 @@
 # ADR-012: Quartermaster asks the person for Scout, with a token that can only ask
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-23)
 - **Date:** 2026-12-21
 - **Supersedes:** none
 
