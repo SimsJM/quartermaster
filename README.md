@@ -192,7 +192,7 @@ The agent gets two tools:
 | `list_details()` | Names, Levels, kinds and each Detail's Placeholders. Never values. |
 | `get_detail(name)` | An Open Detail's value into the conversation. Tap Details are refused, pointing at their Placeholder. Cards are refused. |
 
-To add an agent on another address, add its IP to `allow_from` in `config.json` and to the nftables rule (`setup.sh` writes the rule for one IP).
+To add an agent (or Scout) on another address, add its IP to `allow_from` in `config.json` and re-run `setup.sh`: the firewall rule for the tools port is built from `allow_from`.
 
 ## Placeholders for sending tools
 

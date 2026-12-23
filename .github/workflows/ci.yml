@@ -42,6 +42,9 @@ jobs:
           sudo cp /etc/quartermaster/cert.pem /tmp/cert-1.pem
           sudo sh deploy/setup.sh "$IP" "$IP/32"
           sudo cmp /etc/quartermaster/cert.pem /tmp/cert-1.pem
+          sudo python3 -c "import json; p='/etc/quartermaster/config.json'; d=json.load(open(p)); d['allow_from'].append('10.99.0.9'); json.dump(d, open(p, 'w'))"
+          sudo sh deploy/setup.sh "$IP" "$IP/32"
+          sudo nft list ruleset | grep -q "10.99.0.9"   # an address added to allow_from survives an update
       - name: Both services answer
         run: |
           IP=$(hostname -I | awk '{print $1}')

@@ -4,6 +4,10 @@ All notable changes to Quartermaster are listed here. The format follows [Keep a
 
 ## [Unreleased]
 
+### Fixed
+
+- `setup.sh` builds the tools port's firewall rule from `allow_from` in `config.json`, so an address added there (Scout, a second agent) survives an update; before, every re-run rewrote the rule with only the address on its command line.
+
 ### Added
 
 - Quartermaster can ask you things for [Scout](https://github.com/SimsJM/scout), a browsing server, on the same bot: opening a page, or typing text into one. `quartermaster token scout ask` makes Scout's token, which can't reach the tools or a Detail ([ADR-012](docs/adr/ADR-012-ask-for-scout.md)).
