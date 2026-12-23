@@ -148,7 +148,7 @@ The bot also takes three commands, listed in its `/` menu:
 
 | Command | What it does |
 |---|---|
-| `/lock` | Every tool call and every `/fill` or `/redact` is refused, and anything waiting for approval is denied, until you unlock. Agents stay connected, so they pick up again by themselves after `/unlock`. Survives a restart. |
+| `/lock` | Every tool call and every `/fill`, `/redact` or `/ask` is refused, and anything waiting for approval is denied, until you unlock. Agents stay connected, so they pick up again by themselves after `/unlock`. Survives a restart. |
 | `/unlock` | Allow agents again. Tap Details still need your Approve. |
 | `/status` | Locked or open. |
 
@@ -218,6 +218,7 @@ Placeholders are `{{name}}` for a free-text Detail and `{{name.field}}` for a st
 | `allow_from` | Agent IPs allowed on the tools port. |
 | `agents` | SHA-256 of each MCP token → agent name. |
 | `fillers` | SHA-256 of each fill token → agent name. |
+| `askers` | SHA-256 of Scout's ask token → its name. |
 | `notify.bot_token`, `notify.chat_id` | Quartermaster's own Telegram bot, and your user id. |
 | `witness.url`, `witness.token` | Optional: a [Gotify](https://gotify.net) server and an **app** token (it can post, not delete), where the log's latest hash is sent. |
 | `ui_port`, `ui_allow_from` | The web page's port (default 8444) and the subnets allowed to reach it. |

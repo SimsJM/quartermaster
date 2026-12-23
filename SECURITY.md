@@ -34,6 +34,7 @@ These are open, and listed so you can judge them. Fixes are on the [roadmap](doc
 - **No per-agent scoping.** Every agent with a token can see and ask for every Detail.
 - **No leases.** Tokens don't expire; you revoke one by minting a new token for that agent. In an incident, send /lock to the bot first ([ADR-009](docs/adr/ADR-009-kill-switch-on-the-bot.md)).
 - **Redact matches plain and spaced forms only,** not base64 or URL-encoded copies, and not values under 5 characters. It never matches cards.
+- **Scout's requests are Scout's claim.** Quartermaster shows what Scout sends, and can't check that Scout then does only that. A stolen ask token could send you up to 3 misleading requests at a time, but your answers release nothing from Quartermaster.
 - **Pending approvals live in memory.** A restart drops them, and they fail closed.
 - **The web page relies on your network** (`ui_allow_from`) plus a password. Put it behind a VPN such as Tailscale if your network isn't trusted ([ADR-005](docs/adr/ADR-005-front-door-not-device-certificates.md)).
 - **The web page's lockout is shared.** After 5 wrong passwords the page refuses everyone for 15 minutes, so anything on an allowed network can keep the owner locked out by guessing wrong. It's a nuisance, not a leak, and another reason to keep the page behind a VPN.
@@ -44,7 +45,7 @@ These are open, and listed so you can judge them. Fixes are on the [roadmap](doc
 - Any way to get a Tap Detail or any card field into an agent's context, or filled into a message without your tap on the bot.
 - Any way to get anything from Quartermaster while it is locked, or to lock or unlock it without your Telegram account or root.
 - Any way to make a value appear in the log, the web page, `list_details`, `ls` or an error message.
-- Using the MCP token on `/fill` or `/redact`, or the fill token on the MCP tools.
+- Using the MCP token on `/fill` or `/redact`, the fill token on the MCP tools, or Scout's ask token on anything but `/ask`.
 - Bypassing the address allow-lists, the web page's login, its same-site checks or its lockout.
 - Reading or altering `details.json` without `details.key`.
 

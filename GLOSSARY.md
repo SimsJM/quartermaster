@@ -9,7 +9,7 @@ The words Quartermaster uses in code, UI text, messages and docs. Use these; avo
 | **Level** | How an agent may get a Detail: Open or Tap. | permission, tier |
 | **Open** | An agent may read it with `get_detail`; logged. | public |
 | **Tap** | Never given to an agent; filled into a message through its Placeholder, only after you tap Approve on Quartermaster's bot, each time. | protected |
-| **Approval** | Your Approve or Deny on a message from Quartermaster's own Telegram bot. The only thing that releases a Tap Detail. | consent, confirmation |
+| **Approval** | Your Approve or Deny on a message from Quartermaster's own Telegram bot. The only thing that releases a Tap Detail. Also your answer to a request from Scout, which releases nothing here. | consent, confirmation |
 | **Lock** | The kill switch: while Quartermaster is locked, every agent request is refused. Set by `/lock` on the bot, cleared by `/unlock`. | pause, freeze |
 | **Witness** | A server outside Quartermaster (a Gotify app) that keeps the log's latest hash. Quartermaster can post to it but not delete from it. | anchor, notary |
 | **Agent** | An AI assistant that asks Quartermaster for Details over MCP. | bot (the bot is Quartermaster's own) |
@@ -18,4 +18,5 @@ The words Quartermaster uses in code, UI text, messages and docs. Use these; avo
 | **Fill** | Replacing Placeholders with values at the moment a message is sent, by the sending tool, after approval. | inject, substitute |
 | **Redact** | Turning stored values in text back into their Placeholders before an agent reads it. | mask, scrub |
 | **MCP token** | An agent's bearer token for the MCP tools. | API key |
+| **Ask token** | Scout's bearer token for `/ask`. It can ask you to approve something in Scout, and nothing else. | |
 | **Fill token** | An agent's separate bearer token for `/fill` and `/redact`, held by its sending tool. | |

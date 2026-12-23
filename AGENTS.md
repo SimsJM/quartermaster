@@ -8,8 +8,8 @@ The product is called **Quartermaster**. Use the terms in `GLOSSARY.md` and avoi
 
 - `quartermaster.py` stays one file. Tests: `python -I tests/test_unit.py quartermaster.py`, `python -I tests/test_e2e.py quartermaster.py`, `python -I tests/test_ui.py quartermaster.py`. All three must pass.
 - A value is never logged, put in HTML, returned by `list_details` or `ls`, or put in an error message.
-- Only a tap on Quartermaster's own Telegram bot, from `notify.chat_id`, on a request id made by `approve()`, releases a Tap Detail. Never add another way.
-- While `locked()` is true, every MCP tool refuses (in `caller()`; the connection stays up), `/fill` and `/redact` get 423 in `guard()`, and `approve()` asks nothing. Only the owner (bot) or root (CLI) locks or unlocks.
+- Only a tap on Quartermaster's own Telegram bot, from `notify.chat_id`, on a request id made by `approve()`, releases a Tap Detail. Never add another way. An answer given to Scout through `/ask` (ADR-012) releases nothing here, and that path must never read a Detail.
+- While `locked()` is true, every MCP tool refuses (in `caller()`; the connection stays up), `/fill`, `/redact` and `/ask` get 423 in `guard()`, and `approve()` asks nothing. Only the owner (bot) or root (CLI) locks or unlocks.
 - Every log line goes through `log()`, which chains it under a file lock. Never write the log any other way; `verify-log` must keep passing.
 - `get_detail` returns Open Details only: never a Tap Detail or a card (ADR-010). Cards are never filled by `/fill` and never matched by `/redact`.
 - The web page has no JavaScript and no external files; icons are inline SVG.

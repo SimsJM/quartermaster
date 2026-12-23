@@ -128,6 +128,27 @@ def post(path, token, body):
 
 
 assert post("/fill", TOKEN, {"texts": ["{{plate}}"], "to": "x@y"})[0] == 403, "the MCP token must not fill"
+# Scout's token (ADR-012) works only on /ask, and nothing else works there
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    V.cli(["token", "scout", "ask"])
+ASK = out.getvalue().strip()
+request = {"version": 1, "id": "r1", "agent": "ada", "action": "open", "url": "https://shop.example/k", "host": "shop.example", "site": "shop.example",
+           "reason": "", "text": "", "answers": ["once", "always", "no"], "seconds": 10}
+V.ask_person = lambda cfg, text, buttons, seconds, otherwise, **about: "w"
+assert post("/ask", ASK, request) == (200, {"version": 1, "id": "r1", "answer": "always"})
+assert post("/ask", ASK, {**request, "version": 9})[0] == 400 and post("/ask", ASK, [])[0] == 400
+for path, token in (("/ask", TOKEN), ("/ask", FILL), ("/fill", ASK), ("/redact", ASK)):
+    assert post(path, token, request)[0] == 403, f"{path} with the wrong token"
+try:
+    run(ASK, "list_details", {})
+    raise SystemExit("Scout's token must not reach the tools")
+except Exception:
+    pass
+V.set_lock(True, "test")
+assert post("/ask", ASK, request)[0] == 423
+V.set_lock(False, "test")
+print("scout: its token only asks; locked means refused")
 try:
     run(FILL, "list_details", {})
     raise AssertionError("the fill token must not reach the tools")

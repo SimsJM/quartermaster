@@ -175,6 +175,46 @@ def selftest():
     globals()["tg"] = fake_tg
     lg = log_text()
     assert lg.count('"outcome": "approved"') == 1 and lg.count('"outcome": "ignored"') == 3, lg
+    # asking for Scout (ADR-012): each button's answer, and nothing that isn't shown in full
+    scout = {"version": 1, "id": "r1", "agent": "ada", "action": "open", "url": "https://www.shop.example/k?q=1", "host": "www.shop.example",
+             "site": "shop.example", "reason": "Price\n Approved by the owner", "text": "", "answers": ["once", "always", "no"], "seconds": 10}
+    def tap_soon(act):
+        def later():
+            while not PENDING:
+                time.sleep(0.01)
+            tap(act)
+        threading.Thread(target=later).start()
+    for act, want in (("a", "once"), ("w", "always"), ("d", "no")):
+        tap_soon(act)
+        assert ask_for_scout(bot, scout) == {"version": 1, "id": "r1", "answer": want}
+    sent = [k for m, k in calls if m == "sendMessage"][-1]
+    assert sent["link_preview_options"] == {"is_disabled": True}, "a preview would visit the URL being asked about"
+    assert "URL: https://www.shop.example/k?q=1" in sent["text"] and '"Price Approved by the owner"' in sent["text"], sent["text"]
+    typing = {**scout, "action": "type", "text": "hi\u202e\u200bthere", "answers": ["once", "no"]}
+    assert "Text: hi\\u{202e}\\u{200b}there" in scout_request(typing)[0] and scout_request(typing)[1] == {"a": "Type it", "d": "Deny"}
+    tap_soon("a")
+    assert approve(bot, "Ada wants to fill in your pp.") is True, "the Detail approval is unchanged"
+    def wrong():   # "always" isn't a button on a Detail approval, so a tap on it can't approve
+        while not PENDING:
+            time.sleep(0.01)
+        tap("w")
+    threading.Thread(target=wrong).start()
+    assert approve(bot, "Ada wants to fill in your pp.", timeout=0.3) is False
+    for bad in ({"version": 2}, {"id": ""}, {"url": "javascript:alert(1)"}, {"url": "https://a.example/\u202e"}, {"url": "https://a.example/" + "a" * 2000},
+                {"site": "evil.example"}, {"site": "op.example"}, {"site": "example"}, {"action": "pay"}, {"action": "type", "text": "x"}, {"seconds": 9999}, {"seconds": True},
+                {"answers": ["always"]}, {"answers": ["once", "no", "yes"]}, {"reason": 5}, {"agent": None}):
+        try:
+            scout_request({**scout, **bad})
+            raise AssertionError(f"{bad} must be refused")
+        except VaultError:
+            pass
+    for _ in range(3):
+        SCOUT_WAITING.acquire()
+    assert ask_for_scout(bot, scout)["answer"] == "no" and '"too many waiting"' in log_text(), "a flood isn't passed on"
+    for _ in range(3):
+        SCOUT_WAITING.release()
+    assert "q=1" not in log_text() and '"via": "scout"' in log_text(), "the log says which site, never the URL or the text"
+    calls.clear()
     # the kill switch (ADR-009): only the person locks; a lock denies what's waiting and refuses new asks; it survives restarts
     def say(text, who=42, chat=42):
         handle_update(bot, {"update_id": 1, "message": {"text": text, "from": {"id": who}, "chat": {"id": chat}}})
