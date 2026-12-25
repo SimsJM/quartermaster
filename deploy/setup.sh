@@ -24,10 +24,12 @@ $D/bin/python -I -c "
 import json, os, sys; p = '$E/config.json'; d = json.load(open(p)); d['ui_allow_from'] = ['$UI_ALLOW']
 open(p + '.tmp', 'w').write(json.dumps(d, indent=1)); os.chmod(p + '.tmp', 0o600); os.replace(p + '.tmp', p)"
 chmod 600 $E/config.json
+# The tools port opens to every address in allow_from (the first run writes $ALLOW there; add Scout or a second agent to it)
+TOOLS_FROM=$($D/bin/python -I -c "import json; print(', '.join(json.load(open('$E/config.json'))['allow_from']))")
 /usr/local/bin/quartermaster ui-cert
 /usr/local/bin/quartermaster encrypt   # details.json sealed with details.key (ADR-007); no-op once done
 
-# Inbound: the agent's IP on 8443, the person's subnet on 8444 (plus DHCP replies and ping). Outbound stays open (Telegram, apt).
+# Inbound: allow_from on 8443, the person's subnet on 8444 (plus DHCP replies and ping). Outbound stays open (Telegram, apt).
 cat > /etc/nftables.conf <<EOF
 #!/usr/sbin/nft -f
 flush ruleset
@@ -36,7 +38,7 @@ table inet filter {
     type filter hook input priority 0; policy drop;
     iif lo accept
     ct state established,related accept
-    ip saddr $ALLOW tcp dport 8443 accept
+    ip saddr { $TOOLS_FROM } tcp dport 8443 accept
     ip saddr $UI_ALLOW tcp dport 8444 accept
     udp sport 67 udp dport 68 accept
     meta l4proto { icmp, ipv6-icmp } accept
@@ -70,4 +72,4 @@ systemctl restart quartermaster
 systemctl restart quartermaster-ui
 sleep 2
 systemctl is-active quartermaster quartermaster-ui || true
-echo "vault: https://$IP:8443/mcp, allows $ALLOW; web page: https://$IP:8444, allows $UI_ALLOW"
+echo "vault: https://$IP:8443/mcp, allows $TOOLS_FROM; web page: https://$IP:8444, allows $UI_ALLOW"
