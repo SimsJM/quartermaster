@@ -11,7 +11,7 @@
   <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-blue"></a>
   <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-blue">
   <img alt="MCP 2026-07-28" src="https://img.shields.io/badge/MCP-2026--07--28-blue">
-  <img alt="Version 1.1.0" src="https://img.shields.io/badge/version-1.1.0-blue">
+  <img alt="Version 1.2.0" src="https://img.shields.io/badge/version-1.2.0-blue">
 </p>
 
 Quartermaster is a small, self-hosted vault for the personal data your AI agents need but shouldn't keep: a passport number, a driving licence, an address, a number plate, a payment card. It runs on its own host, apart from the agents. Each **Detail** is **Open** (an agent may read it, logged) or **Tap** (an agent never sees it). Every request and decision is logged, never the value.
@@ -22,7 +22,7 @@ To use a Tap Detail, an agent never sees the value. It writes a **Placeholder** 
   <img src="docs/img/details-light.png" alt="The web page: five Details (a driving licence, an address, a passport, a number plate and a card), each with its Level, and the Add form below. No value is ever shown." width="760">
 </p>
 
-> **Status: 1.0.** Complete for what it sets out to do, and running every day for its author's own assistant, with one person and one or two agents. It has not had an independent security review, and checkout (paying with a stored card) isn't built yet. Read [SECURITY.md](SECURITY.md), including its known limits, before you put anything real in it.
+> **Status: 1.2.** Complete for what it sets out to do, and running every day for its author's own assistant, with one person and one or two agents. It has not had an independent security review. Checkout (paying with a stored card) is new in 1.2, off by default and tested only against test shops: it needs a browsing server that hands over at the payment page, such as [Scout](https://github.com/SimsJM/scout), whose side isn't built yet. Read [SECURITY.md](SECURITY.md), including its known limits, before you put anything real in it.
 
 ## Contents
 
@@ -68,7 +68,8 @@ So I built Quartermaster, for myself first. It's small on purpose: one Python fi
 - **Placeholders.** An agent writes `{{passport.number}}` and its sending tool fills it in after you approve, so the value never enters the model's context, chat history or provider. For a Tap Detail, the approval names the recipients. See [ADR-006](docs/adr/ADR-006-placeholders-filled-at-the-point-of-sending.md).
 - **Redact.** Text the agent is about to read (mail, for instance) comes back with stored values turned into their Placeholders, ignoring spaces, dashes and case.
 - **A kill switch.** Send **/lock** to the bot and every agent request is refused, and anything waiting for approval is denied, until you send **/unlock**. It survives a restart. See [ADR-009](docs/adr/ADR-009-kill-switch-on-the-bot.md).
-- **Cards never go to an agent.** A card is kept for checkout, which isn't built yet, so nothing uses it today. It is never returned by `get_detail` or filled into a message.
+- **Cards never go to an agent.** A card is never returned by `get_detail` or filled into a message. It is only typed into a listed payment provider's frame at checkout, by Quartermaster's own till, after you tap **Pay**.
+- **Checkout, off by default.** A browsing server such as Scout takes a guest checkout to the payment page and hands it over. Quartermaster's till reads the shop, the provider and the total itself, asks you once, then types the card and presses Pay once. It stops and hands back to you at anything odd: two pay buttons, a subscription, a card field outside a listed provider, or a total that changes after your tap. See [docs/checkout-spec.md](docs/checkout-spec.md) and [ADR-013](docs/adr/ADR-013-checkout-a-till-scout-is-cut-off-from.md).
 - **Kinds of Detail.** Card (number checked with Luhn, expiry, security code), passport, driving licence, address and free text, each checked as you type it, with expiry warnings.
 - **Write-only web page.** Add, replace, change Level or delete. A value goes in and never comes back out to a screen. No JavaScript, no external files, a strict Content Security Policy, light and dark.
 - **Encrypted at rest.** `details.json` is sealed with AES-GCM; the key lives in its own file. See [ADR-007](docs/adr/ADR-007-details-encrypted-at-rest-key-on-the-same-container.md).
@@ -219,6 +220,8 @@ Placeholders are `{{name}}` for a free-text Detail and `{{name.field}}` for a st
 | `agents` | SHA-256 of each MCP token → agent name. |
 | `fillers` | SHA-256 of each fill token → agent name. |
 | `askers` | SHA-256 of Scout's ask token → its name. |
+| `checkers` | SHA-256 of Scout's checkout token → its name. |
+| `checkout` | Checkout settings: `enabled` (default `false`), `browsers` (`host:port`), `providers`, `python`, `till`, `user`. See [docs/checkout-spec.md](docs/checkout-spec.md). |
 | `notify.bot_token`, `notify.chat_id` | Quartermaster's own Telegram bot, and your user id. |
 | `witness.url`, `witness.token` | Optional: a [Gotify](https://gotify.net) server and an **app** token (it can post, not delete), where the log's latest hash is sent. |
 | `ui_port`, `ui_allow_from` | The web page's port (default 8444) and the subnets allowed to reach it. |
@@ -248,6 +251,7 @@ git clone https://github.com/SimsJM/quartermaster.git && cd quartermaster
 python3 -m venv .venv && .venv/bin/pip install -r requirements.lock
 .venv/bin/python -I tests/test_unit.py quartermaster.py   # the logic, Telegram faked
 .venv/bin/python -I tests/test_e2e.py quartermaster.py    # MCP and Placeholders over real HTTPS
+.venv/bin/python -I tests/test_till.py till.py            # the till, Camoufox and Stripe test mode (skips without them)
 .venv/bin/python -I tests/test_ui.py quartermaster.py     # the web page over real HTTPS
 ```
 
@@ -257,7 +261,7 @@ Why it is built the way it is: [docs/adr/](docs/adr/). The words used in code an
 
 ## Roadmap
 
-See [docs/ROADMAP.md](docs/ROADMAP.md). Next: a checkout handover, so an agent can take a guest checkout to the till and Quartermaster fills the address and card on the shop you approved, for the amount you approved.
+See [docs/ROADMAP.md](docs/ROADMAP.md). Next: checkout on real shops. That needs Scout's side of the hand-over, then filling the delivery address, payment pages hosted by the provider, and pay buttons inside frames.
 
 ## Contributing
 

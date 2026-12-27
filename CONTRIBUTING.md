@@ -19,6 +19,8 @@ Run all three before you open a pull request. They must all pass:
 .venv/bin/python -I tests/test_unit.py quartermaster.py
 .venv/bin/python -I tests/test_e2e.py quartermaster.py
 .venv/bin/python -I tests/test_ui.py quartermaster.py
+# the till needs Playwright and Camoufox (camoucat), and skips without them
+.venv/bin/python -I tests/test_till.py till.py
 ```
 
 The unit tests cover the logic. The two round-trip tests run the real server over HTTPS with a throwaway config and Telegram faked. Every new rule gets a check in one of them, next to the checks for the rule it sits beside.

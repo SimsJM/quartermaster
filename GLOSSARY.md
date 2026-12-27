@@ -19,4 +19,6 @@ The words Quartermaster uses in code, UI text, messages and docs. Use these; avo
 | **Redact** | Turning stored values in text back into their Placeholders before an agent reads it. | mask, scrub |
 | **MCP token** | An agent's bearer token for the MCP tools. | API key |
 | **Ask token** | Scout's bearer token for `/ask`. It can ask you to approve something in Scout, and nothing else. | |
+| **Checkout token** | Scout's bearer token for `/checkout`. It can hand a checkout over to the till, and nothing else. | |
+| **Till** | `till.py`: the one process that touches a payment page. It reads the page, and gets the card only after you tap Pay. | |
 | **Fill token** | An agent's separate bearer token for `/fill` and `/redact`, held by its sending tool. | |
