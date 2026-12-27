@@ -219,13 +219,17 @@ def selftest():
     fake = os.path.join(ETC, "fake_till.py")
     with open(fake, "w") as f:   # speaks till.py's protocol; writes what it was sent to a file, and behaves as the url says
         f.write("import json, os, sys\n"
-                "start = json.loads(sys.stdin.readline()); got = open(os.environ['FAKE_TILL'], 'a')\n"
+                "start = json.loads(sys.stdin.readline()); got = open(os.path.join(os.path.dirname(__file__), 'till_got'), 'a')\n"
                 "got.write(json.dumps({'start': start}) + '\\n'); got.flush()\n"
                 "if start['url'].endswith('/stop'):\n    print(json.dumps({'stop': 'two pay buttons'}), flush=True); sys.exit()\n"
                 "print(json.dumps({'reading': {'origin': 'shop.example', 'provider': 'js.stripe.com', 'total': '12.50', 'currency': 'GBP'}}), flush=True)\n"
                 "answer = json.loads(sys.stdin.readline() or '{}'); got.write(json.dumps(answer) + '\\n'); got.flush()\n"
-                "print(json.dumps({'done': 'clicked', 'after': 'shop.example'} if answer.get('card') else {'stop': 'not approved'}), flush=True)\n")
-    os.environ["FAKE_TILL"] = got = os.path.join(ETC, "till_got")
+                "if not answer.get('card'):\n    print(json.dumps({'stop': 'not approved'}), flush=True); sys.exit()\n"
+                "if start['url'].endswith('/quiet'):\n    sys.exit()\n"
+                "print(json.dumps({'clicking': True}), flush=True)\n"
+                "if start['url'].endswith('/lost'):\n    sys.exit()\n"
+                "print(json.dumps({'done': 'clicked', 'confirmed': not start['url'].endswith('/unsure')}), flush=True)\n")
+    got = os.path.join(ETC, "till_got")   # the till gets a clean environment, so the fake writes beside itself
     def sent_to_till():
         with open(got) as f:
             return [json.loads(line) for line in f]
@@ -236,8 +240,9 @@ def selftest():
         raise AssertionError("checkout is off by default")
     except VaultError as e:
         assert "off" in str(e)
-    shopper = {**bot, "checkout": {"enabled": True, "browsers": ["browser.test"], "python": sys.executable, "till": fake}}
-    for bad in ({"ws": "ws://evil.test:3000/x"}, {"card": "home"}, {"card": "nope"}, {"version": 2}, {"url": "javascript:x"}, {"state": []}):
+    shopper = {**bot, "checkout": {"enabled": True, "browsers": ["browser.test:3000"], "python": sys.executable, "till": fake}}
+    for bad in ({"ws": "ws://evil.test:3000/x"}, {"ws": "ws://browser.test:9999/x"}, {"engine": "__class__"}, {"url": "http://shop.example/"},
+                {"task": "a b"}, {"card": "home"}, {"card": "nope"}, {"version": 2}, {"url": "javascript:x"}, {"state": []}):
         try:
             checkout(shopper, {**hand, **bad})
             raise AssertionError(f"{bad} must be refused")
@@ -250,7 +255,7 @@ def selftest():
     start, answer = sent_to_till()[-2:]
     assert "card" not in start["start"] and answer["card"]["number"].replace(" ", "") == "4111111111111111", "the card goes to the till only after the tap"
     try:
-        checkout(shopper, hand)
+        checkout(shopper, hand)   # also after a restart: the record is on disk
         raise AssertionError("one checkout per task")
     except VaultError as e:
         assert "had its checkout" in str(e)
@@ -261,6 +266,10 @@ def selftest():
     assert checkout(shopper, {**hand, "task": "basket-3", "url": "https://shop.example/stop"}) == \
         {"version": 1, "task": "basket-3", "outcome": "handover", "why": "two pay buttons"}
     assert len([1 for m, _ in calls if m == "sendMessage"]) == n, "the till stopped: nobody is asked"
+    for i, (end, want) in enumerate((("quiet", "went quiet"), ("lost", "outcome unknown"), ("unsure", "no confirmation"))):
+        tap_soon("a")   # once the card is sent, only an explicit stop is "not paid": a retry could charge twice
+        res = checkout(shopper, {**hand, "task": f"basket-x{i}", "url": f"https://shop.example/{end}"})
+        assert res["outcome"] == "handover" and want in res["why"], res
     lg = log_text()
     assert '"event": "checkout", "outcome": "paid"' in lg and "4111" not in lg and '"cvv"' not in lg and '"123"' not in lg, lg
     calls.clear()

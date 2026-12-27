@@ -2,12 +2,14 @@
 """Quartermaster's till (ADR-013): the one process that touches a payment page. Quartermaster starts it per checkout.
 
 It reads pages written by strangers, so it is not Quartermaster's server process, and it gets the card only after the
-owner's tap. It speaks JSON lines on stdin and stdout, and never writes a card value anywhere.
+owner's tap. It speaks JSON lines on stdin and stdout, and never writes a card value anywhere: errors are reported by
+their type only.
 
   in:  {"ws": ..., "engine": "firefox", "state": <Playwright storage_state>, "url": ..., "providers": [host, ...]}
   out: {"reading": {"origin", "provider", "total", "currency"}}  or  {"stop": why}
   in:  {"card": {"number", "expiry", "cvv", "postcode"}}  or  {"cancel": true}
-  out: {"done": "clicked", "after": origin}  or  {"stop": why}  or  {"handover": why}
+  out: {"stop": why} (nothing clicked)  or  {"clicking": true}, then {"done": "clicked", "confirmed": bool} or {"handover": why}
+       After "clicking", anything else, or nothing, means: clicked, outcome unknown.
 
 Needs Playwright (`pip install playwright`); the browser itself runs elsewhere (Scout's disposable browser VM).
 """
@@ -17,7 +19,7 @@ PAY = re.compile(r"^\s*(pay\b(?!pal| later| in )|place (my )?order|buy now|compl
 NOT_PAY = re.compile(r"paypal|apple pay|google pay|klarna|clearpay|express|link|pay later|pay in \d", re.I)
 RECURRING = re.compile(r"per month|/\s?month|monthly|subscription|subscribe|free trial|recurring|per year|/\s?year|annually|auto-?renew", re.I)
 AMOUNT = re.compile(r"([£$€])\s?(\d{1,3}(?:,\d{3})*(?:\.\d{2})|\d+\.\d{2})")
-CURRENCY = {"£": "GBP", "$": "USD", "€": "EUR"}
+CURRENCY = {"£": "GBP", "€": "EUR", "$": "dollars (check which)"}
 SAVE = re.compile(r"save (my |this )?(card|payment|details|info)|remember (my |this )?card|securely save|click to pay|\blink\b.*(faster|checkout)", re.I)
 FIELDS = {   # how card inputs name themselves inside a provider's frame
     "number": 'input[autocomplete="cc-number"], input[name="cardnumber"], input[name="number"], input[name="encryptedCardNumber"]',
@@ -25,8 +27,16 @@ FIELDS = {   # how card inputs name themselves inside a provider's frame
     "cvv": 'input[autocomplete="cc-csc"], input[name="cvc"], input[name="cvv"], input[name="encryptedSecurityCode"]',
 }
 POSTCODE = 'input[autocomplete="postal-code"], input[name="postal"], input[name="postalCode"]'
+ANY_CARD = ", ".join(FIELDS.values())
 THREE_DS = re.compile(r"3d.?secure|3ds|three-?d-?s|/acs\b|\bacs\.", re.I)   # a bank's challenge frame (hCaptcha's "challenge" isn't one)
 DONE = re.compile(r"thank you|order (is )?confirmed|order number|payment (was )?successful|we.ve received your order", re.I)
+
+
+SET = """mw:([selector, v]) => {   // no keyboard, no focus: a shop script that moves the focus catches nothing
+    const e = document.querySelector(selector);   // in the provider's frame, in its own world, so its scripts see the change
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(e, v);
+    for (const t of ["input", "change"]) e.dispatchEvent(new Event(t, {bubbles: true}));
+}"""   # needs the browser server started with main_world_eval=True (Camoufox)
 
 
 class Stop(Exception):
@@ -45,20 +55,20 @@ def provider_of(h, providers):
     return next((p for p in providers if h == p or h.endswith("." + p)), None)
 
 
-def read(page, providers):
+def read(page, providers, allow_http=False):
     """What the owner is asked about, read from the page itself. Stops rather than guess."""
-    if urllib.parse.urlsplit(page.url).scheme != "https" and host(page.url) not in ("localhost", "127.0.0.1"):
+    if urllib.parse.urlsplit(page.url).scheme != "https" and not allow_http:   # allow_http: tests only
         raise Stop("the payment page isn't https")
     if provider_of(host(page.url), providers):
         raise Stop("the whole page is the payment provider's (a hosted payment page): not handled yet, hand over")
-    frames = [f for f in page.frames if f != page.main_frame and f.locator(FIELDS["number"]).count()]
+    frames = [f for f in page.frames if f != page.main_frame and f.locator(ANY_CARD).count()]   # split fields: several frames
     if not frames:
         raise Stop("no card field on this page")
     hosts = {host(f.url) for f in frames}
     names = {provider_of(h, providers) for h in hosts}
     if None in names or len(names) != 1:
         raise Stop(f"card fields from {', '.join(sorted(hosts))}, not a listed payment provider")
-    if page.main_frame.locator("input[autocomplete^='cc-'], input[name*='card' i]").count():
+    if page.main_frame.locator(f"{ANY_CARD}, input[autocomplete^='cc-'], input[name*='card' i]").count():
         raise Stop("card fields on the shop's own page, where every script on it can read them")
     text = page.locator("body").inner_text()
     if RECURRING.search(text):
@@ -80,72 +90,89 @@ def label(el):
 
 
 def untick_saves(page, frames):
+    """By accessible name, so aria-labelledby and custom checkboxes count too."""
     for frame in [page.main_frame, *frames]:
-        for box in frame.get_by_role("checkbox").all():
-            name = box.evaluate("e => (e.labels && [...e.labels].map(l => l.innerText).join(' ')) || e.getAttribute('aria-label') || ''")
-            if SAVE.search(name or "") and box.is_checked():
+        for box in frame.get_by_role("checkbox", name=SAVE).all():
+            if box.is_checked():
                 box.uncheck()
                 if box.is_checked():
                     raise Stop("couldn't untick a box that would save the card at the shop")
 
 
 def fill(frames, card):
+    """Set each value on its own element, never by typing (keys go wherever the focus is, and the shop can move it),
+    then check that it landed there."""
     for key, selector in FIELDS.items():
-        found = [f.locator(selector) for f in frames if f.locator(selector).count()]
-        if len(found) != 1 or found[0].count() != 1:
+        found = [f for f in frames if f.locator(selector).count()]
+        if len(found) != 1 or found[0].locator(selector).count() != 1:
             raise Stop(f"can't find exactly one {key} field")
-        value = card[key]
-        if key == "expiry":   # MM/YY or M/YYYY, typed as MMYY
-            month, year = value.split("/")
-            value = f"{int(month):02d}{year[-2:]}"
-        found[0].press_sequentially(value.replace(" ", ""), delay=40)
+        value = card[key].replace(" ", "").replace("/", "")   # expiry is stored as MM/YY
+        found[0].evaluate(SET, [selector, value])
+        if re.sub(r"\D", "", found[0].locator(selector).input_value()) != value:
+            raise Stop(f"the {key} field didn't take the value")
     for f in frames:
         if f.locator(POSTCODE).count() == 1 and card.get("postcode"):
-            f.locator(POSTCODE).press_sequentially(card["postcode"], delay=40)
+            f.evaluate(SET, [POSTCODE, card["postcode"]])
 
 
-def main():
+def till(start):
     from playwright.sync_api import sync_playwright
-    start = json.loads(sys.stdin.readline())
-    providers = [p.lower() for p in start["providers"]]
+    providers, allow_http = [p.lower() for p in start["providers"]], bool(start.get("allow_http"))
     with sync_playwright() as pw:
-        browser = getattr(pw, start.get("engine", "firefox")).connect(start["ws"])
+        browser = getattr(pw, start["engine"]).connect(start["ws"])
         ctx = browser.new_context(storage_state=start["state"])   # our own context: no other client can see it
         try:
             page = ctx.new_page()
             page.goto(start["url"], wait_until="load")
             page.wait_for_timeout(1500)   # card frames load after the page
             try:
-                reading, _, _ = read(page, providers)
+                reading = read(page, providers, allow_http)[0]
             except Stop as e:
                 return say(stop=str(e))
             say(reading=reading)
-            answer = json.loads(sys.stdin.readline() or "{}")
-            card = answer.get("card")
+            card = json.loads(sys.stdin.readline() or "{}").get("card")
             if not card:
                 return say(stop="not approved")
             try:
-                again, frames, button = read(page, providers)
+                again, frames, _ = read(page, providers, allow_http)
                 if again != reading:
                     raise Stop("the page changed after the approval")
                 untick_saves(page, frames)
                 fill(frames, card)
-                del card, answer
-                if read(page, providers)[0] != reading:
-                    raise Stop("the page changed while the card was typed")
+                del card
+                again, frames, button = read(page, providers, allow_http)
+                if again != reading:
+                    raise Stop("the page changed while the card was set")
+                untick_saves(page, frames)   # save prompts can appear once a card is in
+                pay = button.element_handle()   # this element, not whatever matches the locator later
+                if not PAY.search(label(pay)) or NOT_PAY.search(label(pay)):
+                    raise Stop("the pay button changed")
             except Stop as e:
                 return say(stop=str(e))
             before = {f.url for f in page.frames}
-            button.click()   # once: never again, whatever happens next
+            say(clicking=True)
+            pay.click()   # once: never again, whatever happens next
+            confirmed = False
             for _ in range(30):
                 page.wait_for_timeout(500)
-                if any(THREE_DS.search(f.url) for f in page.frames if f.url not in before):
-                    return say(handover="the bank wants 3-D Secure in the browser")
-                if DONE.search(page.locator("body").inner_text()):
-                    break
-            say(done="clicked", after=host(page.url))
+                try:
+                    if any(THREE_DS.search(f.url) for f in page.frames if f.url not in before):
+                        return say(handover="the bank wants 3-D Secure in the browser")
+                    if DONE.search(page.locator("body").inner_text(timeout=2000)):
+                        confirmed = True
+                        break
+                except Exception:
+                    continue   # mid-navigation: look again
+            say(done="clicked", confirmed=confirmed)
         finally:
             ctx.close()
+
+
+def main():
+    try:
+        till(json.loads(sys.stdin.readline()))
+    except BaseException as e:   # its type only: a message could hold what was typed
+        say(stop=f"the till failed ({type(e).__name__})")
 
 
 if __name__ == "__main__":

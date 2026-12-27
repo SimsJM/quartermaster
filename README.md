@@ -221,7 +221,7 @@ Placeholders are `{{name}}` for a free-text Detail and `{{name.field}}` for a st
 | `fillers` | SHA-256 of each fill token → agent name. |
 | `askers` | SHA-256 of Scout's ask token → its name. |
 | `checkers` | SHA-256 of Scout's checkout token → its name. |
-| `checkout` | Checkout settings: `enabled` (default `false`), `browsers`, `providers`, `python`, `till`. See [docs/checkout-spec.md](docs/checkout-spec.md). |
+| `checkout` | Checkout settings: `enabled` (default `false`), `browsers` (`host:port`), `providers`, `python`, `till`, `user`. See [docs/checkout-spec.md](docs/checkout-spec.md). |
 | `notify.bot_token`, `notify.chat_id` | Quartermaster's own Telegram bot, and your user id. |
 | `witness.url`, `witness.token` | Optional: a [Gotify](https://gotify.net) server and an **app** token (it can post, not delete), where the log's latest hash is sent. |
 | `ui_port`, `ui_allow_from` | The web page's port (default 8444) and the subnets allowed to reach it. |

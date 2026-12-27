@@ -32,16 +32,16 @@ class Shop(http.server.SimpleHTTPRequestHandler):
 servers = [http.server.ThreadingHTTPServer(("127.0.0.1", p), Shop) for p in (18765, 18766)]
 for s in servers:
     threading.Thread(target=s.serve_forever, daemon=True).start()
-browser = subprocess.Popen([sys.executable, "-c", "from camoucat.server import launch_server; launch_server(headless=True)"],
+browser = subprocess.Popen([sys.executable, "-c", "from camoucat.server import launch_server; launch_server(headless=True, main_world_eval=True)"],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 ws = next(re.sub(r"\x1b\[[0-9;]*m", "", m.group(1)) for line in browser.stdout if (m := re.search(r"(ws://\S+)", line)))
 CARD = {"number": "4242424242424242", "expiry": "12/34", "cvv": "123", "postcode": ""}
 
 
-def run(page, approve=True):
+def run(page, approve=True, providers=("js.stripe.com",), allow_http=True):
     till = subprocess.Popen([sys.executable, "-I", TILL], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-    till.stdin.write(json.dumps({"ws": ws, "state": {"cookies": [], "origins": []}, "url": f"http://localhost:18765/{page}",
-                                 "providers": ["js.stripe.com"]}) + "\n")
+    till.stdin.write(json.dumps({"ws": ws, "engine": "firefox", "state": {"cookies": [], "origins": []}, "url": f"http://localhost:18765/{page}",
+                                 "providers": list(providers), "allow_http": allow_http}) + "\n")
     till.stdin.flush()
     first = json.loads(till.stdout.readline())
     if "reading" not in first:
@@ -51,17 +51,17 @@ def run(page, approve=True):
         threading.Event().wait(6)   # the page changes its total after the owner looked
     till.stdin.write(json.dumps({"card": CARD} if approve else {"cancel": True}) + "\n")
     till.stdin.flush()
-    second = json.loads(till.stdout.readline())
+    second = [json.loads(line) for line in till.stdout]   # {"clicking"} first when it clicks
     till.wait()
-    return first, second
+    return first, second[-1] if second[-1:] != [{"clicking": True}] else second[0]
 
 
 try:
     first, second = run("ok.html")
     assert first == {"reading": {"origin": "localhost", "provider": "js.stripe.com", "total": "12.50", "currency": "GBP"}}, first
-    assert second == {"done": "clicked", "after": "localhost"}, second
+    assert second == {"done": "clicked", "confirmed": True}, second
     assert RESULTS[-1] == {"pm": "4242", "save": "false"}, RESULTS   # Stripe accepted the card; the save box was unticked
-    print("pay: read shop, provider and total; card typed into Stripe's frame; save-card box unticked; paid once")
+    print("pay: read shop, provider and total; card set in Stripe's frame; save-card box unticked; paid once")
     n = len(RESULTS)
     assert run("ok.html", approve=False)[1] == {"stop": "not approved"} and len(RESULTS) == n
     print("deny: no card, nothing paid")
@@ -73,6 +73,17 @@ try:
     first, second = run("changes.html")
     assert "reading" in first and "changed" in second.get("stop", "") and len(RESULTS) == n, (first, second)
     print("changes.html: total changed after the approval, so no card typed and nothing paid")
+    first, second = run("steal-focus.html")
+    assert not any("stolen" in r for r in RESULTS), RESULTS
+    print(f"steal-focus.html: the shop's focus trick caught nothing ({second})")
+    first, second = run("no-confirmation.html")
+    assert second == {"done": "clicked", "confirmed": False}, second
+    print("no-confirmation.html: clicked, no confirmation seen, so Quartermaster hands over")
+    for page, kw, why in (("card-on-shop.html", {}, "shop's own page"), ("ok.html", {"allow_http": False}, "isn't https"),
+                          ("ok.html", {"providers": ("js.stripe.com", "localhost")}, "hosted payment page")):
+        first, _ = run(page, **kw)
+        assert why in first.get("stop", ""), (page, kw, first)
+        print(f"{page} {kw or ''}: stopped before asking ({first['stop']})")
     print("till ok")
 finally:
     browser.terminate()

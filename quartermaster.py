@@ -590,12 +590,18 @@ def ask_for_scout(cfg, req):
 # context in that browser, reads the shop, provider, total and currency, and waits. The person approves what the till
 # read, never what Scout said; only then does the till get the card, over a pipe, to type into a listed provider's
 # frame and press Pay once. Off until checkout.enabled is set in config.json.
-CHECKOUT = {"enabled": False, "browsers": [], "python": "", "till": "",
+CHECKOUT = {"enabled": False, "browsers": [], "python": "", "till": "", "user": "", "allow_http": False,
             "providers": ["js.stripe.com", "adyen.com", "braintreegateway.com", "checkout.com", "worldpay.com",
                           "opayo.co.uk", "sagepay.com", "barclaycard.co.uk"]}
-CHECKOUTS = set()   # tasks that have had their checkout: one per task, ever, in this process
 CHECKOUT_ONE = threading.Lock()   # one checkout at a time
-SYMBOL = {"GBP": "£", "USD": "$", "EUR": "€"}
+SYMBOL = {"GBP": "£", "EUR": "€"}
+
+
+def checkouts():
+    """Tasks that have had their checkout: one per task, ever, across restarts."""
+    with contextlib.suppress(FileNotFoundError), open(f"{ETC}/checkouts") as f:
+        return set(f.read().split())
+    return set()
 
 
 def checkout_request(cfg, req):
@@ -609,13 +615,17 @@ def checkout_request(cfg, req):
     task, agent, ws, url, name = (req.get(k) for k in ("task", "agent", "ws", "url", "card"))
     if not all(isinstance(v, str) and 0 < len(v) <= 2000 for v in (task, agent, ws, url, name)):
         raise VaultError("task, agent, ws, url and card are needed")
-    if task in CHECKOUTS:
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", task):
+        raise VaultError("task is letters, digits, dots, dashes and underscores")
+    if task in checkouts():
         raise VaultError("this task has had its checkout; a second one needs a new task")
     parts = urllib.parse.urlsplit(ws)
-    if parts.scheme not in ("ws", "wss") or parts.hostname not in c["browsers"]:
+    if parts.scheme not in ("ws", "wss") or parts.netloc not in c["browsers"]:   # host:port, set by the owner
         raise VaultError("ws isn't one of the browsers in checkout.browsers")
-    if not url.startswith(("https://", "http://localhost", "http://127.0.0.1")):
-        raise VaultError("url isn't a web address")
+    if req.get("engine", "firefox") not in ("firefox", "chromium", "webkit"):
+        raise VaultError("engine is firefox, chromium or webkit")
+    if not (url.startswith("https://") or c["allow_http"] and url.startswith("http://")):
+        raise VaultError("url isn't an https address")
     if not isinstance(req.get("state"), dict) or not isinstance(req["state"].get("cookies", []), list):
         raise VaultError("state must be the browser's storage state")
     entry = load(DETAILS).get(name)
@@ -627,12 +637,12 @@ def checkout_request(cfg, req):
 def till_line(till, seconds):
     import select
     if not select.select([till.stdout], [], [], seconds)[0]:
-        return {"stop": "the till didn't answer in time"}
+        return {"lost": "the till didn't answer in time"}
     line = till.stdout.readline()
     try:
-        return json.loads(line) if line else {"stop": "the till stopped"}
+        return json.loads(line) if line else {"lost": "the till stopped"}
     except ValueError:
-        return {"stop": "the till said something that isn't JSON"}
+        return {"lost": "the till said something that isn't JSON"}
 
 
 def checkout(cfg, req):
@@ -642,40 +652,57 @@ def checkout(cfg, req):
     if not CHECKOUT_ONE.acquire(blocking=False):
         log("checkout", outcome="busy", agent=agent)
         return {**out, "outcome": "not paid", "why": "another checkout is running"}
-    CHECKOUTS.add(task)
+    with open(f"{ETC}/checkouts", "a") as f:
+        f.write(task + "\n")
     till = subprocess.Popen([c["python"] or sys.executable, "-I", c["till"] or os.path.join(os.path.dirname(os.path.abspath(__file__)), "till.py")],
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, user=c["user"] or None,
+                            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tempfile.gettempdir()})   # no DEBUG=pw:* from ours
     try:
         def tell(msg):
             till.stdin.write(json.dumps(msg) + "\n")
             till.stdin.flush()
-        tell({"ws": req["ws"], "engine": req.get("engine", "firefox"), "state": req["state"], "url": req["url"], "providers": c["providers"]})
+        tell({"ws": req["ws"], "engine": req.get("engine", "firefox"), "state": req["state"], "url": req["url"],
+              "providers": c["providers"], "allow_http": c["allow_http"]})
         first = till_line(till, 120)
         r = first.get("reading")
         if not r:
-            why = clean_line(first.get("stop") or "the till stopped before reading the page", 200)
+            why = clean_line(first.get("stop") or first.get("lost") or "the till stopped before reading the page", 200)
             log("checkout", outcome="handover", agent=agent, why=why)
             return {**out, "outcome": "handover", "why": why}
-        shop, total = clean_line(r["origin"], 100), f"{SYMBOL.get(r['currency'], '')}{clean_line(r['total'], 20)} {clean_line(r['currency'], 3)}"
+        shop, total = clean_line(r["origin"], 100), f"{SYMBOL.get(r['currency'], '')}{clean_line(r['total'], 20)} {clean_line(r['currency'], 30)}"
         about = {"agent": agent, "to": shop, "name": name}
         act = ask_person(cfg, f"{agent.title()} wants to pay.\n\nShop: {shop}\nPayment by: {clean_line(r['provider'], 60)}\n"
                               f"Total: {total}, as the page shows it\nCard: {name}, ending {card['number'][-4:]}\n\n"
                               "Your bank may not ask you to confirm. If it doesn't, this tap is the only check.",
                          {"a": "Pay", "d": "Deny"}, APPROVE_SECONDS, "not paid", via="checkout", **about)
-        if act != "a":
+        if act != "a" or locked():
             tell({"cancel": True})
             log("checkout", outcome="not paid", why="not approved", total=total, **about)
             return {**out, "outcome": "not paid", "why": "not approved"}
         tell({"card": {k: card.get(k, "") for k in ("number", "expiry", "cvv", "postcode")}})
         del card
+        # Only an explicit stop before "clicking" means nothing was paid. Anything else may have paid: never say
+        # "not paid" then, or a retry could charge twice.
         res = till_line(till, 60)
-        outcome = "paid" if res.get("done") else "handover" if res.get("handover") else "not paid"
-        why = clean_line(res.get("handover") or res.get("stop") or "", 200)
+        if res.get("clicking"):
+            res = till_line(till, 30)
+            outcome, why = ("paid", "") if res.get("confirmed") else \
+                ("handover", res.get("handover") or ("clicked Pay, no confirmation seen" if res.get("done") else "clicked Pay, outcome unknown"))
+        elif "stop" in res:
+            outcome, why = "not paid", res["stop"]
+        else:
+            outcome, why = "handover", "the till went quiet with the card: check the shop before anything else"
+        why = clean_line(why, 200)
         log("checkout", outcome=outcome, total=total, **about, **({"why": why} if why else {}))
         return {**out, "outcome": outcome, **({"why": why} if why else {})}
     finally:
-        till.kill()
-        till.wait()
+        with contextlib.suppress(Exception):
+            till.stdin.close()
+        try:
+            till.wait(timeout=10)   # let it close its context
+        except subprocess.TimeoutExpired:
+            till.kill()
+            till.wait()
         CHECKOUT_ONE.release()
 
 
