@@ -192,6 +192,8 @@ def selftest():
     assert "URL: https://www.shop.example/k?q=1" in sent["text"] and '"Price Approved by the owner"' in sent["text"], sent["text"]
     typing = {**scout, "action": "type", "text": "hi\u202e\u200bthere", "answers": ["once", "no"]}
     assert "Text: hi\\u{202e}\\u{200b}there" in scout_request(typing)[0] and scout_request(typing)[1] == {"a": "Type it", "d": "Deny"}
+    message, buttons = scout_request({**typing, "action": "press", "text": "Add   to\u3164basket"})[:2]
+    assert "words for it: Add to\\u{3164}basket" in message and buttons == {"a": "Press it", "d": "Deny"}, message
     tap_soon("a")
     assert approve(bot, "Ada wants to fill in your pp.") is True, "the Detail approval is unchanged"
     def wrong():   # "always" isn't a button on a Detail approval, so a tap on it can't approve
@@ -201,7 +203,8 @@ def selftest():
     threading.Thread(target=wrong).start()
     assert approve(bot, "Ada wants to fill in your pp.", timeout=0.3) is False
     for bad in ({"version": 2}, {"id": ""}, {"url": "javascript:alert(1)"}, {"url": "https://a.example/\u202e"}, {"url": "https://a.example/" + "a" * 2000},
-                {"site": "evil.example"}, {"site": "op.example"}, {"site": "example"}, {"action": "pay"}, {"action": "type", "text": "x"}, {"seconds": 9999}, {"seconds": True},
+                {"site": "evil.example"}, {"site": "op.example"}, {"site": "example"}, {"action": "pay"}, {"action": "type", "text": "x"}, {"action": "press", "text": "x"},
+                {"action": "press", "answers": ["once", "no"]}, {"seconds": 9999}, {"seconds": True},
                 {"answers": ["always"]}, {"answers": ["once", "no", "yes"]}, {"reason": 5}, {"agent": None}):
         try:
             scout_request({**scout, **bad})
@@ -226,8 +229,9 @@ def selftest():
                 "answer = json.loads(sys.stdin.readline() or '{}'); got.write(json.dumps(answer) + '\\n'); got.flush()\n"
                 "if not answer.get('card'):\n    print(json.dumps({'stop': 'not approved'}), flush=True); sys.exit()\n"
                 "if start['url'].endswith('/quiet'):\n    sys.exit()\n"
-                "print(json.dumps({'clicking': True}), flush=True)\n"
+                "print(json.dumps({'typing': True}), flush=True)\n"
                 "if start['url'].endswith('/lost'):\n    sys.exit()\n"
+                "if start['url'].endswith('/late'):\n    print(json.dumps({'stop': 'the total changed'}), flush=True); sys.exit()\n"
                 "print(json.dumps({'done': 'clicked', 'confirmed': not start['url'].endswith('/unsure')}), flush=True)\n")
     got = os.path.join(ETC, "till_got")   # the till gets a clean environment, so the fake writes beside itself
     def sent_to_till():
@@ -249,8 +253,17 @@ def selftest():
         except VaultError:
             pass
     tap_soon("a")
+    def how_it_ended():   # sent on a thread of its own
+        for _ in range(500):
+            sent = [k for m, k in calls if m == "sendMessage"]
+            if "reply_markup" not in sent[-1]:
+                assert sent[-1]["link_preview_options"] == {"is_disabled": True}, "a hostile shop's preview would sit under our own words"
+                return sent[-1]["text"]
+            time.sleep(0.01)
     assert checkout(shopper, hand) == {"version": 1, "task": "basket-1", "outcome": "paid"}
-    shown = [k["text"] for m, k in calls if m == "sendMessage"][-1]
+    ended = how_it_ended()
+    shown = [k["text"] for m, k in calls if m == "sendMessage"][-2]
+    assert ended.startswith("Paid £12.50 GBP at shop.example"), ended
     assert "Shop: shop.example" in shown and "Total: £12.50 GBP" in shown and "ending 1111" in shown and "only check" in shown, shown
     start, answer = sent_to_till()[-2:]
     assert "card" not in start["start"] and answer["card"]["number"].replace(" ", "") == "4111111111111111", "the card goes to the till only after the tap"
@@ -264,12 +277,22 @@ def selftest():
     assert sent_to_till()[-1] == {"cancel": True}, "a Deny sends the till no card"
     n = len([1 for m, _ in calls if m == "sendMessage"])
     assert checkout(shopper, {**hand, "task": "basket-3", "url": "https://shop.example/stop"}) == \
-        {"version": 1, "task": "basket-3", "outcome": "handover", "why": "two pay buttons"}
+        {"version": 1, "task": "basket-3", "outcome": "not paid", "why": "two pay buttons"}
     assert len([1 for m, _ in calls if m == "sendMessage"]) == n, "the till stopped: nobody is asked"
-    for i, (end, want) in enumerate((("quiet", "went quiet"), ("lost", "outcome unknown"), ("unsure", "no confirmation"))):
+    for i, wrong in enumerate(({"user": "no-such-user"}, {"python": "/no/such/python"})):   # and the next checkout still works
+        try:
+            checkout({**shopper, "checkout": {**shopper["checkout"], **wrong}}, {**hand, "task": f"basket-w{i}"})
+            raise AssertionError(f"{wrong} must be refused")
+        except VaultError as e:
+            assert "can't start" in str(e), e
+    gone = {**shopper, "checkout": {**shopper["checkout"], "python": "/usr/bin/true"}}   # ends before it reads a large state
+    assert checkout(gone, {**hand, "task": "basket-g", "state": {"cookies": [], "origins": ["x" * 1_000_000]}})["outcome"] == "not paid"
+    for i, (end, want) in enumerate((("quiet", "went quiet"), ("lost", "outcome unknown"), ("unsure", "no confirmation"), ("late", "total changed"))):
         tap_soon("a")   # once the card is sent, only an explicit stop is "not paid": a retry could charge twice
         res = checkout(shopper, {**hand, "task": f"basket-x{i}", "url": f"https://shop.example/{end}"})
         assert res["outcome"] == "handover" and want in res["why"], res
+        ended = how_it_ended()
+        assert ended.startswith("Check shop.example and your bank") and want in ended, ended
     lg = log_text()
     assert '"event": "checkout", "outcome": "paid"' in lg and "4111" not in lg and '"cvv"' not in lg and '"123"' not in lg, lg
     calls.clear()

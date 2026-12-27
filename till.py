@@ -8,15 +8,15 @@ their type only.
   in:  {"ws": ..., "engine": "firefox", "state": <Playwright storage_state>, "url": ..., "providers": [host, ...]}
   out: {"reading": {"origin", "provider", "total", "currency"}}  or  {"stop": why}
   in:  {"card": {"number", "expiry", "cvv", "postcode"}}  or  {"cancel": true}
-  out: {"stop": why} (nothing clicked)  or  {"clicking": true}, then {"done": "clicked", "confirmed": bool} or {"handover": why}
-       After "clicking", anything else, or nothing, means: clicked, outcome unknown.
+  out: {"stop": why} (the card was never typed)  or  {"typing": true}, then {"done": "clicked", "confirmed": bool}
+       After "typing", anything else, or nothing, means: it may have paid. A shop's script can send the card by itself.
 
-Needs Playwright (`pip install playwright`); the browser itself runs elsewhere (Scout's disposable browser VM).
+Needs Playwright (`pip install playwright`); the browser itself runs elsewhere (Scout's disposable browser).
 """
-import json, re, sys, urllib.parse
+import json, re, sys, time, urllib.parse
 
 PAY = re.compile(r"^\s*(pay\b(?!pal| later| in )|place (my )?order|buy now|complete (my )?(order|purchase|payment)|confirm (and pay|order|payment))", re.I)
-NOT_PAY = re.compile(r"paypal|apple pay|google pay|klarna|clearpay|express|link|pay later|pay in \d", re.I)
+NOT_PAY = re.compile(r"paypal|apple pay|google pay|klarna|clearpay|express|link|pay later|pay in \d|pay (?:with|via|by|using)\b(?!.*\bcard\b)", re.I)
 RECURRING = re.compile(r"per month|/\s?month|monthly|subscription|subscribe|free trial|recurring|per year|/\s?year|annually|auto-?renew", re.I)
 AMOUNT = re.compile(r"([£$€])\s?(\d{1,3}(?:,\d{3})*(?:\.\d{2})|\d+\.\d{2})")
 CURRENCY = {"£": "GBP", "€": "EUR", "$": "dollars (check which)"}
@@ -32,7 +32,9 @@ THREE_DS = re.compile(r"3d.?secure|3ds|three-?d-?s|/acs\b|\bacs\.", re.I)   # a 
 DONE = re.compile(r"thank you|order (is )?confirmed|order number|payment (was )?successful|we.ve received your order", re.I)
 
 
-SET = """mw:([selector, v]) => {   // no keyboard, no focus: a shop script that moves the focus catches nothing
+SET = """mw:([selector, v, host]) => {
+    if (location.hostname.toLowerCase() !== host) throw new Error("moved");   // the shop can point its frame elsewhere
+      // no keyboard, no focus: a shop script that moves the focus catches nothing
     const e = document.querySelector(selector);   // in the provider's frame, in its own world, so its scripts see the change
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(e, v);
     for (const t of ["input", "change"]) e.dispatchEvent(new Event(t, {bubbles: true}));
@@ -60,7 +62,7 @@ def read(page, providers, allow_http=False):
     if urllib.parse.urlsplit(page.url).scheme != "https" and not allow_http:   # allow_http: tests only
         raise Stop("the payment page isn't https")
     if provider_of(host(page.url), providers):
-        raise Stop("the whole page is the payment provider's (a hosted payment page): not handled yet, hand over")
+        raise Stop("the whole page is the payment provider's (a hosted payment page): not handled yet")
     frames = [f for f in page.frames if f != page.main_frame and f.locator(ANY_CARD).count()]   # split fields: several frames
     if not frames:
         raise Stop("no card field on this page")
@@ -71,17 +73,20 @@ def read(page, providers, allow_http=False):
     if page.main_frame.locator(f"{ANY_CARD}, input[autocomplete^='cc-'], input[name*='card' i]").count():
         raise Stop("card fields on the shop's own page, where every script on it can read them")
     text = page.locator("body").inner_text()
-    if RECURRING.search(text):
+    if any(RECURRING.search(t) for t in (text, *(f.locator("body").inner_text() for f in frames))):
         raise Stop("the page mentions a subscription, trial or repeat payment")
     totals = {m for line in text.splitlines() if re.search(r"\btotal\b", line, re.I) and not re.search(r"sub-?total", line, re.I)
               for m in AMOUNT.findall(line)}
     if len(totals) != 1:
         raise Stop("can't read one total on the page" if not totals else "the page shows more than one total")
     (symbol, amount), = totals
-    buttons = [b for b in page.get_by_role("button").all()   # includes <input type=submit>
+    # The provider's own frame can hold the pay button too, as Worldpay's and Opayo's do.
+    buttons = [b for f in [page.main_frame, *frames] for b in f.get_by_role("button").all()   # includes <input type=submit>
                if b.is_visible() and PAY.search(label(b)) and not NOT_PAY.search(label(b))]
     if len(buttons) != 1:
         raise Stop("no pay button" if not buttons else "more than one pay button")
+    if set(AMOUNT.findall(label(buttons[0]))) - totals:
+        raise Stop("the pay button shows another amount than the total")
     return {"origin": host(page.url), "provider": names.pop(), "total": amount, "currency": CURRENCY[symbol]}, frames, buttons[0]
 
 
@@ -99,7 +104,15 @@ def untick_saves(page, frames):
                     raise Stop("couldn't untick a box that would save the card at the shop")
 
 
-def fill(frames, card):
+def put(frame, selector, value, providers):
+    """Into a listed provider's page only, checked here and again in the page at the moment the value is set."""
+    h = host(frame.url)
+    if not provider_of(h, providers):
+        raise Stop(f"the card frame moved to {h}, not a listed payment provider")
+    frame.evaluate(SET, [selector, value, h])
+
+
+def fill(frames, card, providers):
     """Set each value on its own element, never by typing (keys go wherever the focus is, and the shop can move it),
     then check that it landed there."""
     for key, selector in FIELDS.items():
@@ -107,12 +120,17 @@ def fill(frames, card):
         if len(found) != 1 or found[0].locator(selector).count() != 1:
             raise Stop(f"can't find exactly one {key} field")
         value = card[key].replace(" ", "").replace("/", "")   # expiry is stored as MM/YY
-        found[0].evaluate(SET, [selector, value])
+        put(found[0], selector, value, providers)
         if re.sub(r"\D", "", found[0].locator(selector).input_value()) != value:
             raise Stop(f"the {key} field didn't take the value")
     for f in frames:
         if f.locator(POSTCODE).count() == 1 and card.get("postcode"):
-            f.evaluate(SET, [POSTCODE, card["postcode"]])
+            put(f, POSTCODE, card["postcode"], providers)
+
+
+def thanks(page):
+    """The lines that read like an order confirmation."""
+    return {line.strip() for line in page.locator("body").inner_text(timeout=2000).splitlines() if DONE.search(line)}
 
 
 def till(start):
@@ -120,7 +138,8 @@ def till(start):
     providers, allow_http = [p.lower() for p in start["providers"]], bool(start.get("allow_http"))
     with sync_playwright() as pw:
         browser = getattr(pw, start["engine"]).connect(start["ws"])
-        ctx = browser.new_context(storage_state=start["state"])   # our own context: no other client can see it
+        # Our own context: no other client can see it. no_viewport, because Camoufox can hang when told to resize.
+        ctx = browser.new_context(storage_state=start["state"], no_viewport=True)
         try:
             page = ctx.new_page()
             page.goto(start["url"], wait_until="load")
@@ -138,7 +157,8 @@ def till(start):
                 if again != reading:
                     raise Stop("the page changed after the approval")
                 untick_saves(page, frames)
-                fill(frames, card)
+                say(typing=True)   # from here on it may pay, whatever happens
+                fill(frames, card, providers)
                 del card
                 again, frames, button = read(page, providers, allow_http)
                 if again != reading:
@@ -149,21 +169,19 @@ def till(start):
                     raise Stop("the pay button changed")
             except Stop as e:
                 return say(stop=str(e))
-            before = {f.url for f in page.frames}
-            say(clicking=True)
-            pay.click()   # once: never again, whatever happens next
-            confirmed = False
-            for _ in range(30):
+            before, already = {f.url for f in page.frames}, thanks(page)   # "Thank you for visiting" isn't an order
+            pay.click(timeout=15_000)   # once: never again, whatever happens next
+            bank, end = False, time.monotonic() + 45
+            while time.monotonic() < end:
                 page.wait_for_timeout(500)
                 try:
-                    if any(THREE_DS.search(f.url) for f in page.frames if f.url not in before):
-                        return say(handover="the bank wants 3-D Secure in the browser")
-                    if DONE.search(page.locator("body").inner_text(timeout=2000)):
-                        confirmed = True
-                        break
+                    # Banks often check without asking, so a 3-D Secure frame alone doesn't settle it.
+                    bank = bank or any(THREE_DS.search(f.url) for f in page.frames if f.url not in before)
+                    if thanks(page) - already:
+                        return say(done="clicked", confirmed=True)
                 except Exception:
                     continue   # mid-navigation: look again
-            say(done="clicked", confirmed=confirmed)
+            say(done="clicked", confirmed=False, **({"why": "the bank wants 3-D Secure in the browser"} if bank else {}))
         finally:
             ctx.close()
 

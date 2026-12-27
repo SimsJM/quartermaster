@@ -1,0 +1,4 @@
+<!doctype html><html><head><meta charset=utf-8></head><body><p>Total: £12.50</p>
+<iframe id=number height=40></iframe><iframe id=expiry height=40></iframe><iframe id=cvv height=40></iframe><button type=button id=pay>Pay £12.50</button>
+<script>for (const f of document.querySelectorAll('iframe')) f.src = 'http://127.0.0.1:' + (Number(location.port) + 1) + '/' + f.id + '.html';
+document.getElementById('pay').onclick = () => { document.body.insertAdjacentHTML('beforeend', '<p>Checking with your bank</p><iframe src="/3ds-challenge.html"></iframe>') }</script></body></html>
