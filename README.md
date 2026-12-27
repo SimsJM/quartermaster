@@ -11,7 +11,7 @@
   <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-blue"></a>
   <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-blue">
   <img alt="MCP 2026-07-28" src="https://img.shields.io/badge/MCP-2026--07--28-blue">
-  <img alt="Version 1.1.0" src="https://img.shields.io/badge/version-1.1.0-blue">
+  <img alt="Version 1.2.0" src="https://img.shields.io/badge/version-1.2.0-blue">
 </p>
 
 Quartermaster is a small, self-hosted vault for the personal data your AI agents need but shouldn't keep: a passport number, a driving licence, an address, a number plate, a payment card. It runs on its own host, apart from the agents. Each **Detail** is **Open** (an agent may read it, logged) or **Tap** (an agent never sees it). Every request and decision is logged, never the value.
@@ -22,7 +22,7 @@ To use a Tap Detail, an agent never sees the value. It writes a **Placeholder** 
   <img src="docs/img/details-light.png" alt="The web page: five Details (a driving licence, an address, a passport, a number plate and a card), each with its Level, and the Add form below. No value is ever shown." width="760">
 </p>
 
-> **Status: 1.0.** Complete for what it sets out to do, and running every day for its author's own assistant, with one person and one or two agents. It has not had an independent security review, and checkout (paying with a stored card) isn't built yet. Read [SECURITY.md](SECURITY.md), including its known limits, before you put anything real in it.
+> **Status: 1.2.** Complete for what it sets out to do, and running every day for its author's own assistant, with one person and one or two agents. It has not had an independent security review. Checkout (paying with a stored card) is new in 1.2, off by default and tested only against test shops: it needs a browsing server that hands over at the payment page, such as [Scout](https://github.com/SimsJM/scout), whose side isn't built yet. Read [SECURITY.md](SECURITY.md), including its known limits, before you put anything real in it.
 
 ## Contents
 
@@ -261,7 +261,7 @@ Why it is built the way it is: [docs/adr/](docs/adr/). The words used in code an
 
 ## Roadmap
 
-See [docs/ROADMAP.md](docs/ROADMAP.md). Next: a checkout handover, so an agent can take a guest checkout to the till and Quartermaster fills the address and card on the shop you approved, for the amount you approved.
+See [docs/ROADMAP.md](docs/ROADMAP.md). Next: checkout on real shops. That needs Scout's side of the hand-over, then filling the delivery address, payment pages hosted by the provider, and pay buttons inside frames.
 
 ## Contributing
 
