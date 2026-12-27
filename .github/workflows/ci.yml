@@ -26,6 +26,8 @@ jobs:
         run: python -I tests/test_e2e.py quartermaster.py
       - name: Web page over real HTTPS
         run: python -I tests/test_ui.py quartermaster.py
+      - name: Till (skips without Playwright and Camoufox)
+        run: python -I -m py_compile till.py && python -I tests/test_till.py till.py
       - name: setup.sh parses
         run: sh -n deploy/setup.sh
 

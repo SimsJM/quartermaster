@@ -68,7 +68,8 @@ So I built Quartermaster, for myself first. It's small on purpose: one Python fi
 - **Placeholders.** An agent writes `{{passport.number}}` and its sending tool fills it in after you approve, so the value never enters the model's context, chat history or provider. For a Tap Detail, the approval names the recipients. See [ADR-006](docs/adr/ADR-006-placeholders-filled-at-the-point-of-sending.md).
 - **Redact.** Text the agent is about to read (mail, for instance) comes back with stored values turned into their Placeholders, ignoring spaces, dashes and case.
 - **A kill switch.** Send **/lock** to the bot and every agent request is refused, and anything waiting for approval is denied, until you send **/unlock**. It survives a restart. See [ADR-009](docs/adr/ADR-009-kill-switch-on-the-bot.md).
-- **Cards never go to an agent.** A card is kept for checkout, which isn't built yet, so nothing uses it today. It is never returned by `get_detail` or filled into a message.
+- **Cards never go to an agent.** A card is never returned by `get_detail` or filled into a message. It is only typed into a listed payment provider's frame at checkout, by Quartermaster's own till, after you tap **Pay**.
+- **Checkout, off by default.** A browsing server such as Scout takes a guest checkout to the payment page and hands it over. Quartermaster's till reads the shop, the provider and the total itself, asks you once, then types the card and presses Pay once. It stops and hands back to you at anything odd: two pay buttons, a subscription, a card field outside a listed provider, or a total that changes after your tap. See [docs/checkout-spec.md](docs/checkout-spec.md) and [ADR-013](docs/adr/ADR-013-checkout-a-till-scout-is-cut-off-from.md).
 - **Kinds of Detail.** Card (number checked with Luhn, expiry, security code), passport, driving licence, address and free text, each checked as you type it, with expiry warnings.
 - **Write-only web page.** Add, replace, change Level or delete. A value goes in and never comes back out to a screen. No JavaScript, no external files, a strict Content Security Policy, light and dark.
 - **Encrypted at rest.** `details.json` is sealed with AES-GCM; the key lives in its own file. See [ADR-007](docs/adr/ADR-007-details-encrypted-at-rest-key-on-the-same-container.md).
@@ -219,6 +220,8 @@ Placeholders are `{{name}}` for a free-text Detail and `{{name.field}}` for a st
 | `agents` | SHA-256 of each MCP token → agent name. |
 | `fillers` | SHA-256 of each fill token → agent name. |
 | `askers` | SHA-256 of Scout's ask token → its name. |
+| `checkers` | SHA-256 of Scout's checkout token → its name. |
+| `checkout` | Checkout settings: `enabled` (default `false`), `browsers`, `providers`, `python`, `till`. See [docs/checkout-spec.md](docs/checkout-spec.md). |
 | `notify.bot_token`, `notify.chat_id` | Quartermaster's own Telegram bot, and your user id. |
 | `witness.url`, `witness.token` | Optional: a [Gotify](https://gotify.net) server and an **app** token (it can post, not delete), where the log's latest hash is sent. |
 | `ui_port`, `ui_allow_from` | The web page's port (default 8444) and the subnets allowed to reach it. |
@@ -248,6 +251,7 @@ git clone https://github.com/SimsJM/quartermaster.git && cd quartermaster
 python3 -m venv .venv && .venv/bin/pip install -r requirements.lock
 .venv/bin/python -I tests/test_unit.py quartermaster.py   # the logic, Telegram faked
 .venv/bin/python -I tests/test_e2e.py quartermaster.py    # MCP and Placeholders over real HTTPS
+.venv/bin/python -I tests/test_till.py till.py            # the till, Camoufox and Stripe test mode (skips without them)
 .venv/bin/python -I tests/test_ui.py quartermaster.py     # the web page over real HTTPS
 ```
 

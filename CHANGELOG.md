@@ -4,13 +4,14 @@ All notable changes to Quartermaster are listed here. The format follows [Keep a
 
 ## [Unreleased]
 
+### Added
+
+- **Checkout, off by default** ([ADR-013](docs/adr/ADR-013-checkout-a-till-scout-is-cut-off-from.md), [docs/checkout-spec.md](docs/checkout-spec.md)). `POST /checkout` takes a guest checkout that a browsing server hands over at the payment page, with its own token (`quartermaster token scout checkout`). `till.py`, a separate process, opens its own context in that browser and reads the shop, the provider, the total and the currency. You get one Pay or Deny on the bot. Only after Pay does the till get the card: it re-reads, unticks save-card boxes, types into a listed provider's frame and clicks Pay once. One checkout per task. It stops on two pay buttons, subscriptions, card fields outside a listed provider, a changed total or 3-D Secure in the browser. `tests/test_till.py` runs it against Camoufox with Stripe in test mode.
+- Quartermaster can ask you things for [Scout](https://github.com/SimsJM/scout), a browsing server, on the same bot: opening a page, or typing text into one. `quartermaster token scout ask` makes Scout's token, which can't reach the tools or a Detail ([ADR-012](docs/adr/ADR-012-ask-for-scout.md)).
+
 ### Fixed
 
 - `setup.sh` builds the tools port's firewall rule from `allow_from` in `config.json`, so an address added there (Scout, a second agent) survives an update; before, every re-run rewrote the rule with only the address on its command line.
-
-### Added
-
-- Quartermaster can ask you things for [Scout](https://github.com/SimsJM/scout), a browsing server, on the same bot: opening a page, or typing text into one. `quartermaster token scout ask` makes Scout's token, which can't reach the tools or a Detail ([ADR-012](docs/adr/ADR-012-ask-for-scout.md)).
 
 ## [1.1.0] - 2026-12-22
 

@@ -8,6 +8,7 @@
   quartermaster.py token AGENT         mint a token for an agent; prints it once (pipe it straight to the agent)
   quartermaster.py token AGENT fill    mint the agent's fill token: for its sending tools, never its model (ADR-006)
   quartermaster.py token scout ask     mint Scout's token: it can ask the person things on the bot, and nothing else (ADR-012)
+  quartermaster.py token scout checkout  mint Scout's checkout token: it can hand a till over, and nothing else (ADR-013)
   quartermaster.py lock | unlock      the kill switch (ADR-009): while locked every agent request is refused; also /lock on the bot
   quartermaster.py verify-log [FILE]  check the log's hash chain, and the witnessed heads in FILE if given (ADR-011)
   quartermaster.py encrypt             encrypt details.json if it is still plain (setup runs it; ADR-007)
@@ -584,6 +585,100 @@ def ask_for_scout(cfg, req):
     return {"version": 1, "id": req["id"], "answer": next(a for a, (letter, _) in SCOUT_BUTTONS.items() if letter == act)}
 
 
+# --- checkout (ADR-013) ----------------------------------------------------------------------------
+# Scout stops at the till and hands its browser session over. The till (till.py, its own process) opens its own
+# context in that browser, reads the shop, provider, total and currency, and waits. The person approves what the till
+# read, never what Scout said; only then does the till get the card, over a pipe, to type into a listed provider's
+# frame and press Pay once. Off until checkout.enabled is set in config.json.
+CHECKOUT = {"enabled": False, "browsers": [], "python": "", "till": "",
+            "providers": ["js.stripe.com", "adyen.com", "braintreegateway.com", "checkout.com", "worldpay.com",
+                          "opayo.co.uk", "sagepay.com", "barclaycard.co.uk"]}
+CHECKOUTS = set()   # tasks that have had their checkout: one per task, ever, in this process
+CHECKOUT_ONE = threading.Lock()   # one checkout at a time
+SYMBOL = {"GBP": "£", "USD": "$", "EUR": "€"}
+
+
+def checkout_request(cfg, req):
+    """Scout's hand-over, checked: (settings, task, agent, card name, card) or VaultError. Nothing here is believed
+    about the page: the till reads it."""
+    c = {**CHECKOUT, **cfg.get("checkout", {})}
+    if not c["enabled"]:
+        raise VaultError("checkout is off (checkout.enabled in config.json)")
+    if not isinstance(req, dict) or req.get("version") != 1:
+        raise VaultError("only version 1 is supported")
+    task, agent, ws, url, name = (req.get(k) for k in ("task", "agent", "ws", "url", "card"))
+    if not all(isinstance(v, str) and 0 < len(v) <= 2000 for v in (task, agent, ws, url, name)):
+        raise VaultError("task, agent, ws, url and card are needed")
+    if task in CHECKOUTS:
+        raise VaultError("this task has had its checkout; a second one needs a new task")
+    parts = urllib.parse.urlsplit(ws)
+    if parts.scheme not in ("ws", "wss") or parts.hostname not in c["browsers"]:
+        raise VaultError("ws isn't one of the browsers in checkout.browsers")
+    if not url.startswith(("https://", "http://localhost", "http://127.0.0.1")):
+        raise VaultError("url isn't a web address")
+    if not isinstance(req.get("state"), dict) or not isinstance(req["state"].get("cookies", []), list):
+        raise VaultError("state must be the browser's storage state")
+    entry = load(DETAILS).get(name)
+    if not entry or entry.get("kind") != "card":
+        raise VaultError(f"{name!r} isn't a card; list_details shows the cards")
+    return c, task, clean_line(agent, 40), name, entry["value"]
+
+
+def till_line(till, seconds):
+    import select
+    if not select.select([till.stdout], [], [], seconds)[0]:
+        return {"stop": "the till didn't answer in time"}
+    line = till.stdout.readline()
+    try:
+        return json.loads(line) if line else {"stop": "the till stopped"}
+    except ValueError:
+        return {"stop": "the till said something that isn't JSON"}
+
+
+def checkout(cfg, req):
+    """The whole checkout for one task. Returns Scout's answer; never a card value."""
+    c, task, agent, name, card = checkout_request(cfg, req)
+    out = {"version": 1, "task": task}
+    if not CHECKOUT_ONE.acquire(blocking=False):
+        log("checkout", outcome="busy", agent=agent)
+        return {**out, "outcome": "not paid", "why": "another checkout is running"}
+    CHECKOUTS.add(task)
+    till = subprocess.Popen([c["python"] or sys.executable, "-I", c["till"] or os.path.join(os.path.dirname(os.path.abspath(__file__)), "till.py")],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        def tell(msg):
+            till.stdin.write(json.dumps(msg) + "\n")
+            till.stdin.flush()
+        tell({"ws": req["ws"], "engine": req.get("engine", "firefox"), "state": req["state"], "url": req["url"], "providers": c["providers"]})
+        first = till_line(till, 120)
+        r = first.get("reading")
+        if not r:
+            why = clean_line(first.get("stop") or "the till stopped before reading the page", 200)
+            log("checkout", outcome="handover", agent=agent, why=why)
+            return {**out, "outcome": "handover", "why": why}
+        shop, total = clean_line(r["origin"], 100), f"{SYMBOL.get(r['currency'], '')}{clean_line(r['total'], 20)} {clean_line(r['currency'], 3)}"
+        about = {"agent": agent, "to": shop, "name": name}
+        act = ask_person(cfg, f"{agent.title()} wants to pay.\n\nShop: {shop}\nPayment by: {clean_line(r['provider'], 60)}\n"
+                              f"Total: {total}, as the page shows it\nCard: {name}, ending {card['number'][-4:]}\n\n"
+                              "Your bank may not ask you to confirm. If it doesn't, this tap is the only check.",
+                         {"a": "Pay", "d": "Deny"}, APPROVE_SECONDS, "not paid", via="checkout", **about)
+        if act != "a":
+            tell({"cancel": True})
+            log("checkout", outcome="not paid", why="not approved", total=total, **about)
+            return {**out, "outcome": "not paid", "why": "not approved"}
+        tell({"card": {k: card.get(k, "") for k in ("number", "expiry", "cvv", "postcode")}})
+        del card
+        res = till_line(till, 60)
+        outcome = "paid" if res.get("done") else "handover" if res.get("handover") else "not paid"
+        why = clean_line(res.get("handover") or res.get("stop") or "", 200)
+        log("checkout", outcome=outcome, total=total, **about, **({"why": why} if why else {}))
+        return {**out, "outcome": outcome, **({"why": why} if why else {})}
+    finally:
+        till.kill()
+        till.wait()
+        CHECKOUT_ONE.release()
+
+
 # --- the kill switch (ADR-009) ---------------------------------------------------------------------
 # A file, so a lock survives a restart. While it exists, every agent request (MCP, /fill, /redact) is refused
 # and nothing waits for approval. Only the person (on the bot) or root (on the command line) can lock or unlock.
@@ -744,6 +839,10 @@ def serve():
                 if scope["method"] != "POST":
                     raise VaultError("POST a JSON object")
                 return await reply(send, 200, await anyio.to_thread.run_sync(lambda: ask_for_scout(config(), req)))
+            if scope["path"] == "/checkout":
+                if scope["method"] != "POST":
+                    raise VaultError("POST a JSON object")
+                return await reply(send, 200, await anyio.to_thread.run_sync(lambda: checkout(config(), req)))
             texts = req.get("texts")
             if scope["method"] != "POST" or not isinstance(texts, list) or not all(isinstance(t, str) for t in texts):
                 raise VaultError("POST a JSON object with texts: a list of strings")
@@ -758,12 +857,13 @@ def serve():
 
     async def guard(scope, receive, send):
         """Only listed addresses with a known token get past this; everything else is a logged 403.
-        MCP takes the agent's token, /fill and /redact its separate fill token, and /ask Scout's: none works for another."""
+        MCP takes the agent's token, /fill and /redact its separate fill token, /ask and /checkout Scout's own two: none
+        works for another."""
         if scope["type"] == "http":
             cfg = config()   # read per request: a new or revoked token takes effect without a restart
             ip = (scope.get("client") or ("", 0))[0]
             auth = dict(scope["headers"]).get(b"authorization", b"").decode("latin-1")
-            kind = {"/fill": "fillers", "/redact": "fillers", "/ask": "askers"}.get(scope["path"], "agents")
+            kind = {"/fill": "fillers", "/redact": "fillers", "/ask": "askers", "/checkout": "checkers"}.get(scope["path"], "agents")
             filler = kind != "agents"
             agent = agent_for({"agents": cfg.get(kind, {})}, auth)
             if ip not in cfg["allow_from"] or agent is None:
@@ -1241,8 +1341,8 @@ def cli(args):
     elif args == ["ls"]:
         for k, v in sorted(load(DETAILS).items()):
             print(f"{k}\t{v['level']}" + (f"\t{summary(v['kind'], v['value'])}" if v.get("kind") else ""))
-    elif args[:1] == ["token"] and (len(args) == 2 or args[2:] in (["fill"], ["ask"])):
-        token, kind = secrets.token_urlsafe(32), {"fill": "fillers", "ask": "askers"}.get(args[-1] if len(args) == 3 else "", "agents")
+    elif args[:1] == ["token"] and (len(args) == 2 or args[2:] in (["fill"], ["ask"], ["checkout"])):
+        token, kind = secrets.token_urlsafe(32), {"fill": "fillers", "ask": "askers", "checkout": "checkers"}.get(args[-1] if len(args) == 3 else "", "agents")
         c = load(CONFIG)
         c[kind] = {h: a for h, a in c.get(kind, {}).items() if a != args[1]}   # one token per agent and kind: a new one replaces the old
         c[kind][digest(token)] = args[1]

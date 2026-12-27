@@ -1,0 +1,15 @@
+<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width"></head><body>
+<h1>Test shop</h1><p>1 × Socks</p><p>Total: £12.50, then £9.99 per month</p>
+<label><input type=checkbox id=save checked> Save my card for next time</label>
+<div id=card style="width:400px;border:1px solid #999;padding:8px"></div><button id=pay type=button>Pay £12.50</button>
+<script src="https://js.stripe.com/v3/"></script>
+<script>
+const stripe = Stripe('pk_test_TYooMQauvdEDq54NiTphI7jx');   // Stripe's published docs test key
+const card = stripe.elements().create('card', {hidePostalCode: true}); card.mount('#card');
+document.getElementById('pay').onclick = async () => {
+  const r = await stripe.createPaymentMethod({type: 'card', card});
+  const pm = r.error ? 'error' : r.paymentMethod.card.last4;
+  await fetch('/result?pm=' + pm + '&save=' + document.getElementById('save').checked);
+  document.body.insertAdjacentHTML('beforeend', '<p>Thank you, your order is confirmed.</p>');
+};
+</script></body></html>

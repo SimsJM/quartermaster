@@ -215,6 +215,55 @@ def selftest():
         SCOUT_WAITING.release()
     assert "q=1" not in log_text() and '"via": "scout"' in log_text(), "the log says which site, never the URL or the text"
     calls.clear()
+    # checkout (ADR-013): the till reads, the person approves what it read, and only then does the till get the card
+    fake = os.path.join(ETC, "fake_till.py")
+    with open(fake, "w") as f:   # speaks till.py's protocol; writes what it was sent to a file, and behaves as the url says
+        f.write("import json, os, sys\n"
+                "start = json.loads(sys.stdin.readline()); got = open(os.environ['FAKE_TILL'], 'a')\n"
+                "got.write(json.dumps({'start': start}) + '\\n'); got.flush()\n"
+                "if start['url'].endswith('/stop'):\n    print(json.dumps({'stop': 'two pay buttons'}), flush=True); sys.exit()\n"
+                "print(json.dumps({'reading': {'origin': 'shop.example', 'provider': 'js.stripe.com', 'total': '12.50', 'currency': 'GBP'}}), flush=True)\n"
+                "answer = json.loads(sys.stdin.readline() or '{}'); got.write(json.dumps(answer) + '\\n'); got.flush()\n"
+                "print(json.dumps({'done': 'clicked', 'after': 'shop.example'} if answer.get('card') else {'stop': 'not approved'}), flush=True)\n")
+    os.environ["FAKE_TILL"] = got = os.path.join(ETC, "till_got")
+    def sent_to_till():
+        with open(got) as f:
+            return [json.loads(line) for line in f]
+    hand = {"version": 1, "task": "basket-1", "agent": "ada", "ws": "ws://browser.test:3000/x", "url": "https://shop.example/pay",
+            "state": {"cookies": [], "origins": []}, "card": "shop"}
+    try:
+        checkout(bot, hand)
+        raise AssertionError("checkout is off by default")
+    except VaultError as e:
+        assert "off" in str(e)
+    shopper = {**bot, "checkout": {"enabled": True, "browsers": ["browser.test"], "python": sys.executable, "till": fake}}
+    for bad in ({"ws": "ws://evil.test:3000/x"}, {"card": "home"}, {"card": "nope"}, {"version": 2}, {"url": "javascript:x"}, {"state": []}):
+        try:
+            checkout(shopper, {**hand, **bad})
+            raise AssertionError(f"{bad} must be refused")
+        except VaultError:
+            pass
+    tap_soon("a")
+    assert checkout(shopper, hand) == {"version": 1, "task": "basket-1", "outcome": "paid"}
+    shown = [k["text"] for m, k in calls if m == "sendMessage"][-1]
+    assert "Shop: shop.example" in shown and "Total: £12.50 GBP" in shown and "ending 1111" in shown and "only check" in shown, shown
+    start, answer = sent_to_till()[-2:]
+    assert "card" not in start["start"] and answer["card"]["number"].replace(" ", "") == "4111111111111111", "the card goes to the till only after the tap"
+    try:
+        checkout(shopper, hand)
+        raise AssertionError("one checkout per task")
+    except VaultError as e:
+        assert "had its checkout" in str(e)
+    tap_soon("d")
+    assert checkout(shopper, {**hand, "task": "basket-2"})["outcome"] == "not paid"
+    assert sent_to_till()[-1] == {"cancel": True}, "a Deny sends the till no card"
+    n = len([1 for m, _ in calls if m == "sendMessage"])
+    assert checkout(shopper, {**hand, "task": "basket-3", "url": "https://shop.example/stop"}) == \
+        {"version": 1, "task": "basket-3", "outcome": "handover", "why": "two pay buttons"}
+    assert len([1 for m, _ in calls if m == "sendMessage"]) == n, "the till stopped: nobody is asked"
+    lg = log_text()
+    assert '"event": "checkout", "outcome": "paid"' in lg and "4111" not in lg and '"cvv"' not in lg and '"123"' not in lg, lg
+    calls.clear()
     # the kill switch (ADR-009): only the person locks; a lock denies what's waiting and refuses new asks; it survives restarts
     def say(text, who=42, chat=42):
         handle_update(bot, {"update_id": 1, "message": {"text": text, "from": {"id": who}, "chat": {"id": chat}}})
