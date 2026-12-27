@@ -17,8 +17,19 @@ All notable changes to Quartermaster are listed here. The format follows [Keep a
 - A till that stops before asking you now answers `not paid`, not `handover`. It never had the card, so a retry can't charge twice.
 - `/checkout` takes requests up to 5 MB, because a shop's stored state can be large.
 
+### Security
+
+- **A shop could get the card** by pointing the payment frame at its own page after your tap on Pay. The till now checks the frame's host, in the page itself, at the moment it sets each value. 1.2.0 has this hole too. Checkout is off by default: don't turn it on there.
+- Once the till starts to type the card, a stop is never reported as `not paid`: a shop's script can send the card without the click.
+
 ### Fixed
 
+- The till also reads the payment provider's frame for subscriptions, and stops if the pay button shows another amount than the total.
+- "Thank you" words that were on the page before the click no longer count as a confirmation.
+- A 3-D Secure frame no longer ends the wait: a bank often checks without asking you anything.
+- A wrong `checkout.user` or `checkout.python` no longer blocks every later checkout until a restart.
+- The answer always comes within the 7 minutes that Scout waits, and a slow Telegram doesn't hold it up.
+- The bot's notices have no link previews.
 - With `checkout.user` set, the till also leaves Quartermaster's group and root's extra groups.
 
 ## [1.2.0] - 2026-12-27

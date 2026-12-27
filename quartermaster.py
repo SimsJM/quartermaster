@@ -456,7 +456,7 @@ def set_item(kind, name, fields, level="tap", by="ui", today=None):
 
 def notify(cfg, text):
     """One-way notice to the person through Quartermaster's own bot. Raises if it can't be sent."""
-    tg(cfg, "sendMessage", chat_id=cfg["notify"]["chat_id"], text=text)
+    tg(cfg, "sendMessage", chat_id=cfg["notify"]["chat_id"], text=text, link_preview_options={"is_disabled": True})
 
 
 # --- approval through Quartermaster's own bot (ADR-008) ----------------------------------------------
@@ -533,7 +533,8 @@ def scout_request(req):
             raise VaultError(f"{name} is missing or too long")
         return v
     def visible(t):   # a hidden character must not hide what is being approved
-        return "".join(c if c.isprintable() else f"\\u{{{ord(c):x}}}" for c in t)
+        blank = "\u115f\u1160\u2800\u3164\uffa0"   # they count as printable
+        return "".join(c if c.isprintable() and c not in blank else f"\\u{{{ord(c):x}}}" for c in t)
     if not isinstance(req, dict) or req.get("version") != 1:
         raise VaultError("only version 1 is supported")
     text("id", 100, 1)
@@ -565,7 +566,7 @@ def scout_request(req):
     elif action == "press" and typed and "always" not in answers:
         buttons["a"] = "Press it"
         lines = [f"{agent} wants to press something that may submit or confirm. It can't be undone from here.", f"Site: {host}", f"Page: {url}",
-                 f"The page's words for it: {visible(typed)}"]
+                 f"The page's words for it: {' '.join(visible(typed).split())}"]
     else:
         raise VaultError("action must be open, or type or press with text and no always")
     lines += [f'{agent} says (its own words, not checked): "{reason}"', f"No answer in {seconds} seconds counts as no."]
@@ -642,9 +643,10 @@ def till_line(till, seconds):
     import select
     if not select.select([till.stdout], [], [], seconds)[0]:
         return {"lost": "the till didn't answer in time"}
-    line = till.stdout.readline()
     try:
-        return json.loads(line) if line else {"lost": "the till stopped"}
+        line = till.stdout.readline()
+        said = json.loads(line) if line else {"lost": "the till stopped"}
+        return said if isinstance(said, dict) else {"lost": "the till said something else"}
     except ValueError:
         return {"lost": "the till said something that isn't JSON"}
 
@@ -656,22 +658,28 @@ def checkout(cfg, req):
     if not CHECKOUT_ONE.acquire(blocking=False):
         log("checkout", outcome="busy", agent=agent)
         return {**out, "outcome": "not paid", "why": "another checkout is running"}
-    with open(f"{ETC}/checkouts", "a") as f:
-        f.write(task + "\n")
-    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tempfile.gettempdir()}   # no DEBUG=pw:* from ours
-    if c["ca"]:   # the browser's own certificate, for wss://
-        env["NODE_EXTRA_CA_CERTS"] = c["ca"]
-    # Without extra_groups the till would keep root's groups.
-    who = {"user": c["user"], "group": pwd.getpwnam(c["user"]).pw_gid, "extra_groups": []} if c["user"] else {}
-    till = subprocess.Popen([c["python"] or sys.executable, "-I", c["till"] or os.path.join(os.path.dirname(os.path.abspath(__file__)), "till.py")],
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env, cwd="/", **who)
+    till = None
     try:
+        with open(f"{ETC}/checkouts", "a") as f:
+            f.write(task + "\n")
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tempfile.gettempdir()}   # no DEBUG=pw:* from ours
+        if c["ca"]:   # the browser's own certificate, for wss://
+            env["NODE_EXTRA_CA_CERTS"] = c["ca"]
+        try:
+            # Without extra_groups the till would keep root's groups.
+            who = {"user": c["user"], "group": pwd.getpwnam(c["user"]).pw_gid, "extra_groups": []} if c["user"] else {}
+            till = subprocess.Popen([c["python"] or sys.executable, "-I", c["till"] or os.path.join(os.path.dirname(os.path.abspath(__file__)), "till.py")],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env, cwd="/", **who)
+        except (KeyError, OSError) as e:
+            raise VaultError(f"the till can't start ({type(e).__name__}): check checkout in config.json") from None
         def tell(msg):
-            till.stdin.write(json.dumps(msg) + "\n")
-            till.stdin.flush()
+            with contextlib.suppress(OSError):   # a till that has gone shows as "lost" when it's read
+                till.stdin.write(json.dumps(msg) + "\n")
+                till.stdin.flush()
+        # The waits add up to less than the 420 seconds Scout waits: 100, the person's 120, 30, 90, and 10 to close.
         tell({"ws": req["ws"], "engine": req.get("engine", "firefox"), "state": req["state"], "url": req["url"],
               "providers": c["providers"], "allow_http": c["allow_http"]})
-        first = till_line(till, 120)
+        first = till_line(till, 100)
         r = first.get("reading")
         if not r:
             why = clean_line(first.get("stop") or first.get("lost") or "the till stopped before reading the page", 200)
@@ -689,33 +697,40 @@ def checkout(cfg, req):
             return {**out, "outcome": "not paid", "why": "not approved"}
         tell({"card": {k: card.get(k, "") for k in ("number", "expiry", "cvv", "postcode")}})
         del card
-        # Only an explicit stop before "clicking" means nothing was paid. Anything else may have paid: never say
+        # Only an explicit stop before "typing" means nothing was paid. Anything else may have paid: never say
         # "not paid" then, or a retry could charge twice.
-        res = till_line(till, 60)
-        if res.get("clicking"):
+        res = till_line(till, 30)
+        if res.get("typing"):
             res = till_line(till, 90)
             outcome, why = ("paid", "") if res.get("confirmed") else \
-                ("handover", res.get("handover") or ("clicked Pay, no confirmation seen" if res.get("done") else "clicked Pay, outcome unknown"))
+                ("handover", res.get("why") or res.get("stop") or
+                 ("clicked Pay, no confirmation seen" if res.get("done") else "the card was typed, outcome unknown"))
         elif "stop" in res:
             outcome, why = "not paid", res["stop"]
         else:
             outcome, why = "handover", "the till went quiet with the card: check the shop before anything else"
         why = clean_line(why, 200)
         log("checkout", outcome=outcome, total=total, **about, **({"why": why} if why else {}))
-        with contextlib.suppress(Exception):   # the person tapped Pay, so tell them how it ended; the answer stands either way
-            notify(cfg, f"Paid {total} at {shop}. Look for the shop's confirmation email." if outcome == "paid" else
-                   f"Not paid at {shop}: {why}. Nothing was charged." if outcome == "not paid" else
-                   f"Check {shop} and your bank: {total} may have been paid. What happened: {why}.")
+        ended = f"Paid {total} at {shop}. Look for the shop's confirmation email." if outcome == "paid" else \
+            f"Not paid at {shop}: {why}. Nothing was charged." if outcome == "not paid" else \
+            f"Check {shop} and your bank: {total} may have been paid. What happened: {why}."
+        def tell_person():   # they tapped Pay; a slow Telegram mustn't hold up the answer
+            with contextlib.suppress(Exception):
+                notify(cfg, ended)
+        threading.Thread(target=tell_person, daemon=True).start()
         return {**out, "outcome": outcome, **({"why": why} if why else {})}
     finally:
-        with contextlib.suppress(Exception):
-            till.stdin.close()
         try:
-            till.wait(timeout=10)   # let it close its context
-        except subprocess.TimeoutExpired:
-            till.kill()
-            till.wait()
-        CHECKOUT_ONE.release()
+            if till:
+                with contextlib.suppress(Exception):
+                    till.stdin.close()
+                try:
+                    till.wait(timeout=10)   # let it close its context
+                except subprocess.TimeoutExpired:
+                    till.kill()
+                    till.wait()
+        finally:
+            CHECKOUT_ONE.release()
 
 
 # --- the kill switch (ADR-009) ---------------------------------------------------------------------

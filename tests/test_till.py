@@ -52,9 +52,9 @@ def run(page, approve=True, providers=("js.stripe.com",), allow_http=True):
         threading.Event().wait(6)   # the page changes its total after the owner looked
     till.stdin.write(json.dumps({"card": CARD} if approve else {"cancel": True}) + "\n")
     till.stdin.flush()
-    second = [json.loads(line) for line in till.stdout]   # {"clicking"} first when it clicks
+    second = [json.loads(line) for line in till.stdout]   # {"typing"} first when it types the card
     till.wait()
-    return first, second[-1] if second[-1:] != [{"clicking": True}] else second[0]
+    return first, second[-1]
 
 
 def results(page):
@@ -77,7 +77,7 @@ def deny():
 
 def changes():
     first, second = run("changes.html")
-    assert "reading" in first and "changed" in second.get("stop", "") and not results("changes.html"), (first, second)
+    assert "reading" in first and "another amount" in second.get("stop", "") and not results("changes.html"), (first, second)
     return "total changed after the approval, so no card typed and nothing paid"
 
 
@@ -101,8 +101,24 @@ def pay_in_frame():
 def split():
     first, second = run("split.html", providers=("127.0.0.1",))
     assert sorted(r["split"] for _, r in RESULTS if "split" in r) == ["cvv3", "expiry4", "number16"], RESULTS
-    assert "3-D Secure" in (second or {}).get("handover", ""), (first, second)
+    assert second["confirmed"] is False and "3-D Secure" in second["why"], (first, second)
     return "number, expiry and code in three frames; the bank's check is handed over"
+
+
+def swap_frame():
+    first, second = run("swap-frame.html", providers=("127.0.0.1",))
+    assert "reading" in first and "stop" in second and not any("thief" in r for _, r in RESULTS), (first, second, RESULTS)
+    return f"the shop moved the card frame to its own page after the approval, and got nothing ({second['stop']})"
+
+
+def polite_shop():
+    assert run("polite-shop.html", providers=("127.0.0.1",))[1] == {"done": "clicked", "confirmed": False}
+    return "a thank-you that was there before the click isn't a confirmation"
+
+
+def quiet_bank():
+    assert run("quiet-bank.html", providers=("127.0.0.1",))[1] == {"done": "clicked", "confirmed": True}
+    return "a bank's check that nobody has to answer, then paid"
 
 
 def stops(page, why, **kw):
@@ -111,7 +127,9 @@ def stops(page, why, **kw):
     return f"{page} {kw or ''}: stopped before asking ({first['stop']})"
 
 
-CASES = [pay, deny, changes, steal_focus, no_confirmation, pay_in_frame, split,
+CASES = [pay, deny, changes, steal_focus, no_confirmation, pay_in_frame, split, swap_frame, polite_shop, quiet_bank,
+         functools.partial(stops, "frame-amount.html", "another amount", providers=("127.0.0.1",)),
+         functools.partial(stops, "frame-monthly.html", "subscription", providers=("127.0.0.1",)),
          functools.partial(stops, "two-buttons.html", "more than one pay button"),
          functools.partial(stops, "monthly.html", "subscription"),
          functools.partial(stops, "not-a-provider.html", "not a listed payment provider"),

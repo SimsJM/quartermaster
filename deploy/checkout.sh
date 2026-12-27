@@ -6,6 +6,7 @@
 set -e
 BROWSER=${1:?give the host and port of the till door on the browser host}
 CA=${2:-}
+echo "$BROWSER" | grep -Eq '^[A-Za-z0-9.-]+:[0-9]+$' || { echo "Stop: give host:port, without wss:// or a path" >&2; exit 1; }
 T=/opt/quartermaster-till E=/etc/quartermaster
 PLAYWRIGHT=1.62.0   # must match the browser server's Playwright, to the minor version: see Scout's uv.lock
 
@@ -15,8 +16,8 @@ $T/bin/python -m pip install -q "playwright==$PLAYWRIGHT"   # no browser: that r
 install -m 644 /root/till.py $T/till.py
 [ -z "$CA" ] || install -m 644 "$CA" $T/browser.pem
 chmod -R a+rX $T
-if setpriv --reuid qm-till --regid qm-till --clear-groups cat $E/config.json >/dev/null 2>&1; then
-  echo "Stop: qm-till can read $E/config.json" >&2
+if setpriv --reuid qm-till --regid qm-till --clear-groups test -x $E; then
+  echo "Stop: qm-till can get into $E: chmod 700 $E" >&2
   exit 1
 fi
 /opt/quartermaster/bin/python -I - "$BROWSER" "${CA:+$T/browser.pem}" <<EOF
@@ -25,7 +26,9 @@ p = "$E/config.json"
 d = json.load(open(p))
 c = d.setdefault("checkout", {})
 c.setdefault("enabled", False)
-c.update(browsers=[sys.argv[1]], python="$T/bin/python", till="$T/till.py", user="qm-till", ca=sys.argv[2] or c.get("ca", ""))
+if sys.argv[1] not in c.setdefault("browsers", []):
+    c["browsers"].append(sys.argv[1])
+c.update(python="$T/bin/python", till="$T/till.py", user="qm-till", ca=sys.argv[2] or c.get("ca", ""))
 with open(p + ".tmp", "w") as f:
     f.write(json.dumps(d, indent=1))
 os.chmod(p + ".tmp", 0o600)

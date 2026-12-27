@@ -30,9 +30,9 @@ Quartermaster believes none of the page's details from this request. Its till re
 ## What happens
 
 1. The till opens **its own context** in that browser with `state`, and loads `url`. A Playwright client sees only its own contexts, so the browsing server can't see the till's tab.
-2. It stops without asking anyone (outcome `not paid`, as it never had the card) if the page isn't https, is a provider's hosted page, has card fields outside a listed provider's frame or on the shop's own page, mentions a subscription or trial, shows no single total, or has no single pay button. The button can be on the shop's page or in the provider's frame with the card fields.
+2. It stops without asking anyone (outcome `not paid`, as it never had the card) if the page isn't https, is a provider's hosted page, has card fields outside a listed provider's frame or on the shop's own page, mentions a subscription or trial (there or in the provider's frame), shows no single total, has no single pay button, or shows another amount on it. The button can be on the shop's page or in the provider's frame with the card fields.
 3. Otherwise the owner gets one message on Quartermaster's bot: the shop, the provider, the total and currency as shown, and the card's name and last 4, with Pay and Deny buttons. No answer in 2 minutes means no. While Quartermaster is locked, the request gets 423.
-4. After Pay, the till re-reads the page and stops if anything changed. It unticks any box that would save the card at the shop, sets the card's values on the provider's own fields (never by typing: keys go wherever the focus is, and a shop script can move it), checks they landed there, re-reads again, unticks again, and clicks the pay button **once**.
+4. After Pay, the till re-reads the page and stops if anything changed. It unticks any box that would save the card at the shop, sets the card's values on the provider's own fields, checking the frame's host at that moment (never by typing: keys go wherever the focus is, and a shop script can move it), checks they landed there, re-reads again, unticks again, and clicks the pay button **once**.
 5. **Cut the browsing server off now.** As soon as it sends the request, it should close its own connection to the browser (and the browser's own host should drop it: Scout's browser process does), and not touch the browser again until it gets the answer.
 
 ## The answer
@@ -46,12 +46,12 @@ HTTP 200 with:
 `outcome` is one of:
 
 - `paid`: Pay was clicked once and the page then showed an order confirmation.
-- `not paid` (with `why`, for example `not approved`): the till stopped before clicking. Nothing was paid.
-- `handover` (with `why`): the owner finishes or checks by hand. After the card has been sent, everything except an explicit stop before the click is `handover`: a click with no confirmation, 3-D Secure, a till that went quiet. **Never retry a `handover`.** It may have paid.
+- `not paid` (with `why`, for example `not approved`): the till stopped before it typed the card. Nothing was paid.
+- `handover` (with `why`): the owner finishes or checks by hand. Once the till starts to type the card, everything but a confirmation is `handover`: a page that changed, a click with no confirmation, a 3-D Secure check that wasn't finished within 45 seconds, a till that went quiet. The shop's own script can send the card before the click. **Never retry a `handover`.** It may have paid.
 
 After a tap on Pay, the bot also tells the owner how it ended. The shop's confirmation email is the proof.
 
-Errors: 403 for a wrong address or token, 423 while locked, 400 with `{"error": …}` for a bad request.
+Errors: 403 for a wrong address or token, 413 for a request over 5 MB, 423 while locked, 400 with `{"error": …}` for a bad request. All of them mean that nothing was paid. An answer comes within 7 minutes.
 
 ## Settings (`checkout` in `config.json`)
 
