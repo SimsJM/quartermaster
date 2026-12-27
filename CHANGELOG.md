@@ -4,6 +4,23 @@ All notable changes to Quartermaster are listed here. The format follows [Keep a
 
 ## [Unreleased]
 
+### Added
+
+- `deploy/checkout.sh` gets a host ready for checkout: a user for the till that can't read the Details, its own virtualenv with Playwright, and the settings. Checkout stays off until you turn it on.
+- An encrypted link to the browser: `checkout.ca` names its certificate, and `ws` can be `wss://`.
+- The till finds a pay button inside the payment provider's frame. New tests: that, card fields split over three frames, and a bank's 3-D Secure check.
+- After you tap Pay, the bot tells you how it ended: paid, not paid, or check the shop and your bank.
+- Scout can ask to press a button (`press` on `/ask`), such as "Add to basket".
+
+### Changed
+
+- A till that stops before asking you now answers `not paid`, not `handover`. It never had the card, so a retry can't charge twice.
+- `/checkout` takes requests up to 5 MB, because a shop's stored state can be large.
+
+### Fixed
+
+- With `checkout.user` set, the till also leaves Quartermaster's group and root's extra groups.
+
 ## [1.2.0] - 2026-12-27
 
 ### Added

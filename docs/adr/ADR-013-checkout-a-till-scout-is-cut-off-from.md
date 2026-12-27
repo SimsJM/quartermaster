@@ -41,3 +41,9 @@ A first draft had Quartermaster drive the browsing server's own tab over CDP. A 
   - The till adds Playwright on Quartermaster's side.
   - Hosted payment pages and address filling aren't handled yet, and some checkouts will be handed back.
 - **Evidence:** a spike on 2026-12-23 showed three things. Camoufox can type into Stripe's cross-origin card frame. A second Playwright client sees none of the first one's contexts. Whoever controls the browser can read the card field back. `tests/test_till.py` runs the till against Camoufox with Stripe in test mode: it pays once, Deny pays nothing, and each stop rule holds.
+
+## Amendments
+**2026-12-27, once Scout's side was built:**
+- **The disposable browser is a container, not a VM.** Scout's browser runs in a process of its own that lets the till in, cuts Scout off, and ends when the till leaves. Docker starts it again, empty.
+- **A stop before the approval is `not paid`.** The till has no card then. `handover` now always means "it may have paid".
+- **Scout fills the delivery address**, with placeholders, before the payment page. The till doesn't.

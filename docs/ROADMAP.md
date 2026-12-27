@@ -14,11 +14,11 @@ Quartermaster 1.x runs every day for one person and one or two agents. This is w
 - [x] A `/lock` kill switch on the bot ([ADR-009](adr/ADR-009-kill-switch-on-the-bot.md))
 - [x] Asking the owner for a browsing server, with a token that can only ask ([ADR-012](adr/ADR-012-ask-for-scout.md))
 - [x] **Checkout, off by default** (1.2, [ADR-013](adr/ADR-013-checkout-a-till-scout-is-cut-off-from.md), [spec](checkout-spec.md)): the till reads the page, you tap Pay once, and it sets the card in a listed provider's frame and pays once. Tested against Camoufox and Stripe test mode.
+- [x] **Checkout, ready for a real shop:** an encrypted link to the browser, the till as its own user (`deploy/checkout.sh`), pay buttons inside the provider's frame, and a message on the bot with how it ended
 
 ## Next
-- [ ] **Checkout on real shops.** Scout's side of the hand-over (cut itself off at the till, one disposable browser per task), then a first real purchase, watched.
-- [ ] **Checkout: the rest of the page.** Fill the delivery address; payment pages hosted by the provider; pay buttons inside frames; 3-D Secure in the browser (handed over today).
-- [ ] **Checkout: harden the till.** Run it as its own user by default; an encrypted or tunnelled link to the browser.
+- [ ] **Checkout on real shops.** Scout's side of the hand-over is built. Next: a first real purchase, watched.
+- [ ] **Checkout: more kinds of payment page.** Pages hosted by the provider, and 3-D Secure in the browser (handed over today).
 
 ## Later
 - [ ] **Per-agent scoping,** when there is more than one agent: which agent may ask for which Detail.

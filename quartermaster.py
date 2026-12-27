@@ -25,7 +25,7 @@ in text the agent is about to read back into its placeholder. Both take the agen
 Files, all root and 600: /etc/quartermaster/config.json, details.json (AES-GCM, key in details.key: ADR-007);
 log /var/log/quartermaster.log (one JSON line per call, never a value).
 """
-import contextlib, datetime, fcntl, getpass, hashlib, hmac, html, ipaddress, json, os, re, secrets, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
+import contextlib, datetime, fcntl, getpass, hashlib, hmac, html, ipaddress, json, os, pwd, re, secrets, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 
 ETC = os.environ.get("QUARTERMASTER_ETC", "/etc/quartermaster")
 CONFIG, DETAILS, LOCKED = f"{ETC}/config.json", f"{ETC}/details.json", f"{ETC}/locked"
@@ -562,8 +562,12 @@ def scout_request(req):
     elif action == "type" and typed and "always" not in answers:
         buttons["a"] = "Type it"
         lines = [f"{agent} wants to type on a page. The site can read it at once.", f"Site: {host}", f"Page: {url}", f"Text: {visible(typed)}"]
+    elif action == "press" and typed and "always" not in answers:
+        buttons["a"] = "Press it"
+        lines = [f"{agent} wants to press something that may submit or confirm. It can't be undone from here.", f"Site: {host}", f"Page: {url}",
+                 f"The page's words for it: {visible(typed)}"]
     else:
-        raise VaultError("action must be open, or type with text and no always")
+        raise VaultError("action must be open, or type or press with text and no always")
     lines += [f'{agent} says (its own words, not checked): "{reason}"', f"No answer in {seconds} seconds counts as no."]
     message = "\n\n".join(lines)
     if len(message) > 4000:   # Telegram's limit is 4096, and the outcome is added later
@@ -590,7 +594,7 @@ def ask_for_scout(cfg, req):
 # context in that browser, reads the shop, provider, total and currency, and waits. The person approves what the till
 # read, never what Scout said; only then does the till get the card, over a pipe, to type into a listed provider's
 # frame and press Pay once. Off until checkout.enabled is set in config.json.
-CHECKOUT = {"enabled": False, "browsers": [], "python": "", "till": "", "user": "", "allow_http": False,
+CHECKOUT = {"enabled": False, "browsers": [], "python": "", "till": "", "user": "", "ca": "", "allow_http": False,
             "providers": ["js.stripe.com", "adyen.com", "braintreegateway.com", "checkout.com", "worldpay.com",
                           "opayo.co.uk", "sagepay.com", "barclaycard.co.uk"]}
 CHECKOUT_ONE = threading.Lock()   # one checkout at a time
@@ -654,9 +658,13 @@ def checkout(cfg, req):
         return {**out, "outcome": "not paid", "why": "another checkout is running"}
     with open(f"{ETC}/checkouts", "a") as f:
         f.write(task + "\n")
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tempfile.gettempdir()}   # no DEBUG=pw:* from ours
+    if c["ca"]:   # the browser's own certificate, for wss://
+        env["NODE_EXTRA_CA_CERTS"] = c["ca"]
+    # Without extra_groups the till would keep root's groups.
+    who = {"user": c["user"], "group": pwd.getpwnam(c["user"]).pw_gid, "extra_groups": []} if c["user"] else {}
     till = subprocess.Popen([c["python"] or sys.executable, "-I", c["till"] or os.path.join(os.path.dirname(os.path.abspath(__file__)), "till.py")],
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, user=c["user"] or None,
-                            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tempfile.gettempdir()})   # no DEBUG=pw:* from ours
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env, cwd="/", **who)
     try:
         def tell(msg):
             till.stdin.write(json.dumps(msg) + "\n")
@@ -667,8 +675,8 @@ def checkout(cfg, req):
         r = first.get("reading")
         if not r:
             why = clean_line(first.get("stop") or first.get("lost") or "the till stopped before reading the page", 200)
-            log("checkout", outcome="handover", agent=agent, why=why)
-            return {**out, "outcome": "handover", "why": why}
+            log("checkout", outcome="not paid", agent=agent, why=why)
+            return {**out, "outcome": "not paid", "why": why}   # nobody was asked, and the till never had the card
         shop, total = clean_line(r["origin"], 100), f"{SYMBOL.get(r['currency'], '')}{clean_line(r['total'], 20)} {clean_line(r['currency'], 30)}"
         about = {"agent": agent, "to": shop, "name": name}
         act = ask_person(cfg, f"{agent.title()} wants to pay.\n\nShop: {shop}\nPayment by: {clean_line(r['provider'], 60)}\n"
@@ -685,7 +693,7 @@ def checkout(cfg, req):
         # "not paid" then, or a retry could charge twice.
         res = till_line(till, 60)
         if res.get("clicking"):
-            res = till_line(till, 30)
+            res = till_line(till, 90)
             outcome, why = ("paid", "") if res.get("confirmed") else \
                 ("handover", res.get("handover") or ("clicked Pay, no confirmation seen" if res.get("done") else "clicked Pay, outcome unknown"))
         elif "stop" in res:
@@ -694,6 +702,10 @@ def checkout(cfg, req):
             outcome, why = "handover", "the till went quiet with the card: check the shop before anything else"
         why = clean_line(why, 200)
         log("checkout", outcome=outcome, total=total, **about, **({"why": why} if why else {}))
+        with contextlib.suppress(Exception):   # the person tapped Pay, so tell them how it ended; the answer stands either way
+            notify(cfg, f"Paid {total} at {shop}. Look for the shop's confirmation email." if outcome == "paid" else
+                   f"Not paid at {shop}: {why}. Nothing was charged." if outcome == "not paid" else
+                   f"Check {shop} and your bank: {total} may have been paid. What happened: {why}.")
         return {**out, "outcome": outcome, **({"why": why} if why else {})}
     finally:
         with contextlib.suppress(Exception):
@@ -855,7 +867,7 @@ def serve():
         while True:
             m = await receive()
             body += m.get("body", b"")
-            if len(body) > 200_000:
+            if len(body) > (5_000_000 if scope["path"] == "/checkout" else 200_000):   # a shop's stored state can be large
                 return await reply(send, 413, {"error": "too large"})
             if not m.get("more_body"):
                 break

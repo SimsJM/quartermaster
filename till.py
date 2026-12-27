@@ -78,7 +78,8 @@ def read(page, providers, allow_http=False):
     if len(totals) != 1:
         raise Stop("can't read one total on the page" if not totals else "the page shows more than one total")
     (symbol, amount), = totals
-    buttons = [b for b in page.get_by_role("button").all()   # includes <input type=submit>
+    # The provider's own frame can hold the pay button too, as Worldpay's and Opayo's do.
+    buttons = [b for f in [page.main_frame, *frames] for b in f.get_by_role("button").all()   # includes <input type=submit>
                if b.is_visible() and PAY.search(label(b)) and not NOT_PAY.search(label(b))]
     if len(buttons) != 1:
         raise Stop("no pay button" if not buttons else "more than one pay button")
@@ -120,7 +121,8 @@ def till(start):
     providers, allow_http = [p.lower() for p in start["providers"]], bool(start.get("allow_http"))
     with sync_playwright() as pw:
         browser = getattr(pw, start["engine"]).connect(start["ws"])
-        ctx = browser.new_context(storage_state=start["state"])   # our own context: no other client can see it
+        # Our own context: no other client can see it. no_viewport, because Camoufox can hang when told to resize.
+        ctx = browser.new_context(storage_state=start["state"], no_viewport=True)
         try:
             page = ctx.new_page()
             page.goto(start["url"], wait_until="load")

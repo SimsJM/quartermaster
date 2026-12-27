@@ -29,7 +29,7 @@ jobs:
       - name: Till (skips without Playwright and Camoufox)
         run: python -I -m py_compile till.py && python -I tests/test_till.py till.py
       - name: setup.sh parses
-        run: sh -n deploy/setup.sh
+        run: sh -n deploy/setup.sh && sh -n deploy/checkout.sh
 
   install:
     # The README's install, run as root on a fresh runner, then run again (an update must keep the certificate)
@@ -60,3 +60,12 @@ jobs:
             -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}')" = 200
           case "$(curl -sk -o /dev/null -w '%{http_code}' https://$IP:8444/)" in 200|303) ;; *) exit 1;; esac   # the page, or its sign-in
           sudo quartermaster ls
+      - name: Checkout gets ready, and stays off
+        run: |
+          sudo cp till.py /root/
+          sudo sh deploy/checkout.sh 10.99.0.9:9444 /etc/quartermaster/cert.pem | grep "checkout is off"
+          sudo sh deploy/checkout.sh 10.99.0.9:9444 | grep "checkout is off"   # again, and it keeps the certificate
+          sudo python3 -c "import json; c=json.load(open('/etc/quartermaster/config.json'))['checkout']; assert c['ca'] and c['user'] == 'qm-till' and not c['enabled'], c"
+          echo '{"ws": "ws://127.0.0.1:1/", "engine": "firefox", "state": {}, "url": "https://shop.example/", "providers": []}' |
+            sudo setpriv --reuid qm-till --regid qm-till --clear-groups /opt/quartermaster-till/bin/python -I /opt/quartermaster-till/till.py | grep '"stop"'
+          sudo systemctl is-active quartermaster

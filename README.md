@@ -22,7 +22,7 @@ To use a Tap Detail, an agent never sees the value. It writes a **Placeholder** 
   <img src="docs/img/details-light.png" alt="The web page: five Details (a driving licence, an address, a passport, a number plate and a card), each with its Level, and the Add form below. No value is ever shown." width="760">
 </p>
 
-> **Status: 1.2.** Complete for what it sets out to do, and running every day for its author's own assistant, with one person and one or two agents. It has not had an independent security review. Checkout (paying with a stored card) is new in 1.2, off by default and tested only against test shops: it needs a browsing server that hands over at the payment page, such as [Scout](https://github.com/SimsJM/scout), whose side isn't built yet. Read [SECURITY.md](SECURITY.md), including its known limits, before you put anything real in it.
+> **Status: 1.2.** Complete for what it sets out to do, and running every day for its author's own assistant, with one person and one or two agents. It has not had an independent security review. Checkout (paying with a stored card) is new in 1.2, off by default and tested only against test shops: it needs a browsing server that hands over at the payment page, such as [Scout](https://github.com/SimsJM/scout). Read [SECURITY.md](SECURITY.md), including its known limits, before you put anything real in it.
 
 ## Contents
 
@@ -221,7 +221,7 @@ Placeholders are `{{name}}` for a free-text Detail and `{{name.field}}` for a st
 | `fillers` | SHA-256 of each fill token → agent name. |
 | `askers` | SHA-256 of Scout's ask token → its name. |
 | `checkers` | SHA-256 of Scout's checkout token → its name. |
-| `checkout` | Checkout settings: `enabled` (default `false`), `browsers` (`host:port`), `providers`, `python`, `till`, `user`. See [docs/checkout-spec.md](docs/checkout-spec.md). |
+| `checkout` | Checkout settings: `enabled` (default `false`), `browsers` (`host:port`), `providers`, `python`, `till`, `user`, `ca`. `deploy/checkout.sh` fills them in. See [docs/checkout-spec.md](docs/checkout-spec.md). |
 | `notify.bot_token`, `notify.chat_id` | Quartermaster's own Telegram bot, and your user id. |
 | `witness.url`, `witness.token` | Optional: a [Gotify](https://gotify.net) server and an **app** token (it can post, not delete), where the log's latest hash is sent. |
 | `ui_port`, `ui_allow_from` | The web page's port (default 8444) and the subnets allowed to reach it. |
@@ -261,7 +261,7 @@ Why it is built the way it is: [docs/adr/](docs/adr/). The words used in code an
 
 ## Roadmap
 
-See [docs/ROADMAP.md](docs/ROADMAP.md). Next: checkout on real shops. That needs Scout's side of the hand-over, then filling the delivery address, payment pages hosted by the provider, and pay buttons inside frames.
+See [docs/ROADMAP.md](docs/ROADMAP.md). Next: checkout on real shops, then payment pages hosted by the provider.
 
 ## Contributing
 
