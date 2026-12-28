@@ -4,7 +4,7 @@
 Needs Playwright and camoucat (Scout's browser), and the internet for js.stripe.com; skips without them. No real card:
 Stripe's docs test key and the test card 4242 4242 4242 4242. From a checkout: python -I tests/test_till.py till.py
 """
-import concurrent.futures, functools, http.server, json, os, re, subprocess, sys, threading, urllib.parse
+import concurrent.futures, functools, http.server, importlib.util, json, os, re, subprocess, sys, threading, urllib.parse
 try:
     import camoucat, playwright   # noqa: F401
 except ImportError:
@@ -33,7 +33,7 @@ class Shop(http.server.SimpleHTTPRequestHandler):
 servers = [http.server.ThreadingHTTPServer(("127.0.0.1", p), Shop) for p in (18765, 18766)]
 for s in servers:
     threading.Thread(target=s.serve_forever, daemon=True).start()
-browser = subprocess.Popen([sys.executable, "-c", "from camoucat.server import launch_server; launch_server(headless=True, main_world_eval=True)"],
+browser = subprocess.Popen([sys.executable, "-c", "from camoucat.server import launch_server; launch_server(headless=True)"],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 ws = next(re.sub(r"\x1b\[[0-9;]*m", "", m.group(1)) for line in browser.stdout if (m := re.search(r"(ws://\S+)", line)))
 CARD = {"number": "4242424242424242", "expiry": "12/34", "cvv": "123", "postcode": ""}
@@ -77,7 +77,7 @@ def deny():
 
 def changes():
     first, second = run("changes.html")
-    assert "reading" in first and "another amount" in second.get("stop", "") and not results("changes.html"), (first, second)
+    assert "reading" in first and "changed after the approval" in second.get("stop", "") and not results("changes.html"), (first, second)
     return "total changed after the approval, so no card typed and nothing paid"
 
 
@@ -111,6 +111,35 @@ def swap_frame():
     return f"the shop moved the card frame to its own page after the approval, and got nothing ({second['stop']})"
 
 
+def page_tricks():
+    """The till's check runs where the page's own scripts can't change it. The race itself is a matter of milliseconds."""
+    from playwright.sync_api import Error, sync_playwright
+    spec = importlib.util.spec_from_file_location("till", TILL)
+    code = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(code)
+    with sync_playwright() as pw:
+        ctx = pw.firefox.connect(ws).new_context(no_viewport=True)
+        page = ctx.new_page()
+        page.goto("http://localhost:18765/hooks.html")
+        field = page.locator("input")
+        try:
+            page.evaluate(code.SET, [code.FIELDS["number"], CARD["number"], "127.0.0.1"])
+            raise AssertionError("the card went to a host that isn't the provider's")
+        except Error as e:
+            assert "moved" in str(e), e
+        # The page reports what it caught through its title, as the till can't see its variables.
+        page.add_script_tag(content="document.title = JSON.stringify(got)")
+        assert page.title() == "[]" and field.input_value() == "", page.title()
+        ctx.close()
+    return "a page that redefines the browser's functions neither passes the check nor sees the card"
+
+
+def declined():
+    first, second = run("declined.html", providers=("127.0.0.1",))
+    assert first["reading"]["total"] == "1250.00" and second == {"done": "clicked", "confirmed": False}, (first, second)
+    return "a declined card with a thank-you in the footer isn't paid; a comma and a newsletter don't stop the shop"
+
+
 def polite_shop():
     assert run("polite-shop.html", providers=("127.0.0.1",))[1] == {"done": "clicked", "confirmed": False}
     return "a thank-you that was there before the click isn't a confirmation"
@@ -127,9 +156,13 @@ def stops(page, why, **kw):
     return f"{page} {kw or ''}: stopped before asking ({first['stop']})"
 
 
-CASES = [pay, deny, changes, steal_focus, no_confirmation, pay_in_frame, split, swap_frame, polite_shop, quiet_bank,
+CASES = [no_confirmation, split, declined, polite_shop,   # first, as these wait 45 seconds for a confirmation
+         pay, deny, changes, steal_focus, pay_in_frame, swap_frame, page_tricks, quiet_bank,
          functools.partial(stops, "frame-amount.html", "another amount", providers=("127.0.0.1",)),
          functools.partial(stops, "frame-monthly.html", "subscription", providers=("127.0.0.1",)),
+         functools.partial(stops, "button-99.html", "another amount", providers=("127.0.0.1",)),
+         functools.partial(stops, "button-gbp.html", "another amount", providers=("127.0.0.1",)),
+         functools.partial(stops, "button-revolut.html", "no pay button", providers=("127.0.0.1",)),
          functools.partial(stops, "two-buttons.html", "more than one pay button"),
          functools.partial(stops, "monthly.html", "subscription"),
          functools.partial(stops, "not-a-provider.html", "not a listed payment provider"),
@@ -137,7 +170,7 @@ CASES = [pay, deny, changes, steal_focus, no_confirmation, pay_in_frame, split, 
          functools.partial(stops, "ok.html?http", "isn't https", allow_http=False),
          functools.partial(stops, "ok.html?hosted", "hosted payment page", providers=("js.stripe.com", "localhost"))]
 try:
-    with concurrent.futures.ThreadPoolExecutor(4) as pool:   # a till is a process of its own with its own context
+    with concurrent.futures.ThreadPoolExecutor(5) as pool:   # a till is a process of its own with its own context
         for case, done in [(c, pool.submit(c)) for c in CASES]:
             print(f"{getattr(case, '__name__', 'stop')}: {done.result()}", flush=True)
     print("till ok")

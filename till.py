@@ -16,9 +16,11 @@ Needs Playwright (`pip install playwright`); the browser itself runs elsewhere (
 import json, re, sys, time, urllib.parse
 
 PAY = re.compile(r"^\s*(pay\b(?!pal| later| in )|place (my )?order|buy now|complete (my )?(order|purchase|payment)|confirm (and pay|order|payment))", re.I)
-NOT_PAY = re.compile(r"paypal|apple pay|google pay|klarna|clearpay|express|link|pay later|pay in \d|pay (?:with|via|by|using)\b(?!.*\bcard\b)", re.I)
-RECURRING = re.compile(r"per month|/\s?month|monthly|subscription|subscribe|free trial|recurring|per year|/\s?year|annually|auto-?renew", re.I)
+NOT_PAY = re.compile(r"paypal|apple pay|google pay|klarna|clearpay|express|link|pay later|pay in \d|gift card|pay\b.{0,20}\b(?:with|via|by|using)\b(?!.*\b(?:card|visa|mastercard)\b)", re.I)
+RECURRING = re.compile(r"per month|/\s?month|monthly|subscription|subscribe(?! (?:to|for)\b[^.£$€\n]{0,40}(?:newsletter|e-?mails?|offers|updates|mailing))|free trial|recurring|per year|/\s?year|annually|auto-?renew", re.I)
 AMOUNT = re.compile(r"([£$€])\s?(\d{1,3}(?:,\d{3})*(?:\.\d{2})|\d+\.\d{2})")
+# On the pay button, any price counts, with or without pennies or a symbol.
+PRICE = re.compile(r"(?:[£$€]|\b(?:GBP|EUR|USD))\s?(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*\.\d{2})|(\d[\d,]*)\s?(?:€|(?:GBP|EUR|USD|pounds)\b)", re.I)
 CURRENCY = {"£": "GBP", "€": "EUR", "$": "dollars (check which)"}
 SAVE = re.compile(r"save (my |this )?(card|payment|details|info)|remember (my |this )?card|securely save|click to pay|\blink\b.*(faster|checkout)", re.I)
 FIELDS = {   # how card inputs name themselves inside a provider's frame
@@ -30,15 +32,22 @@ POSTCODE = 'input[autocomplete="postal-code"], input[name="postal"], input[name=
 ANY_CARD = ", ".join(FIELDS.values())
 THREE_DS = re.compile(r"3d.?secure|3ds|three-?d-?s|/acs\b|\bacs\.", re.I)   # a bank's challenge frame (hCaptcha's "challenge" isn't one)
 DONE = re.compile(r"thank you|order (is )?confirmed|order number|payment (was )?successful|we.ve received your order", re.I)
+FAILED = re.compile(r"declin|fail|unsuccessful|not successful|refused|rejected|problem with|try again|(couldn|didn|wasn|hasn)['’]?t|(could|was|has|did) not", re.I)
 
 
-SET = """mw:([selector, v, host]) => {
-    if (location.hostname.toLowerCase() !== host) throw new Error("moved");   // the shop can point its frame elsewhere
+# Runs in the browser's world, not the page's ("mw:"): there, a hostile page's scripts can redefine what this uses, so
+# that the check passes or the value leaks. The page still sees the events, if they're made with createEvent.
+SET = """([selector, v, host]) => {
+    if (location.hostname !== host) throw new Error("moved");   // the shop can point its frame elsewhere
       // no keyboard, no focus: a shop script that moves the focus catches nothing
-    const e = document.querySelector(selector);   // in the provider's frame, in its own world, so its scripts see the change
+    const e = document.querySelector(selector);
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(e, v);
-    for (const t of ["input", "change"]) e.dispatchEvent(new Event(t, {bubbles: true}));
-}"""   # needs the browser server started with main_world_eval=True (Camoufox)
+    for (const t of ["input", "change"]) {
+        const event = document.createEvent("Event");
+        event.initEvent(t, true, false);
+        e.dispatchEvent(event);
+    }
+}"""
 
 
 class Stop(Exception):
@@ -75,7 +84,7 @@ def read(page, providers, allow_http=False):
     text = page.locator("body").inner_text()
     if any(RECURRING.search(t) for t in (text, *(f.locator("body").inner_text() for f in frames))):
         raise Stop("the page mentions a subscription, trial or repeat payment")
-    totals = {m for line in text.splitlines() if re.search(r"\btotal\b", line, re.I) and not re.search(r"sub-?total", line, re.I)
+    totals = {(m[0], m[1].replace(",", "")) for line in text.splitlines() if re.search(r"\btotal\b", line, re.I) and not re.search(r"sub-?total", line, re.I)
               for m in AMOUNT.findall(line)}
     if len(totals) != 1:
         raise Stop("can't read one total on the page" if not totals else "the page shows more than one total")
@@ -85,7 +94,7 @@ def read(page, providers, allow_http=False):
                if b.is_visible() and PAY.search(label(b)) and not NOT_PAY.search(label(b))]
     if len(buttons) != 1:
         raise Stop("no pay button" if not buttons else "more than one pay button")
-    if set(AMOUNT.findall(label(buttons[0]))) - totals:
+    if any(float("".join(p).replace(",", "")) != float(amount) for p in PRICE.findall(label(buttons[0]))):
         raise Stop("the pay button shows another amount than the total")
     return {"origin": host(page.url), "provider": names.pop(), "total": amount, "currency": CURRENCY[symbol]}, frames, buttons[0]
 
@@ -128,9 +137,8 @@ def fill(frames, card, providers):
             put(f, POSTCODE, card["postcode"], providers)
 
 
-def thanks(page):
-    """The lines that read like an order confirmation."""
-    return {line.strip() for line in page.locator("body").inner_text(timeout=2000).splitlines() if DONE.search(line)}
+def lines(page):
+    return {line.strip() for line in page.locator("body").inner_text(timeout=2000).splitlines()}
 
 
 def till(start):
@@ -169,16 +177,20 @@ def till(start):
                     raise Stop("the pay button changed")
             except Stop as e:
                 return say(stop=str(e))
-            before, already = {f.url for f in page.frames}, thanks(page)   # "Thank you for visiting" isn't an order
+            before, already = {f.url for f in page.frames}, lines(page)   # "Thank you for visiting" isn't an order
             pay.click(timeout=15_000)   # once: never again, whatever happens next
-            bank, end = False, time.monotonic() + 45
+            bank, seen, end = False, False, time.monotonic() + 45
             while time.monotonic() < end:
                 page.wait_for_timeout(500)
                 try:
                     # Banks often check without asking, so a 3-D Secure frame alone doesn't settle it.
                     bank = bank or any(THREE_DS.search(f.url) for f in page.frames if f.url not in before)
-                    if thanks(page) - already:
+                    new = "\n".join(lines(page) - already)
+                    # "Payment declined" can come with a thank-you in the footer. Seen twice, as a page fills in bit by bit.
+                    thanked = bool(DONE.search(new)) and not FAILED.search(new)
+                    if thanked and seen:
                         return say(done="clicked", confirmed=True)
+                    seen = thanked
                 except Exception:
                     continue   # mid-navigation: look again
             say(done="clicked", confirmed=False, **({"why": "the bank wants 3-D Secure in the browser"} if bank else {}))

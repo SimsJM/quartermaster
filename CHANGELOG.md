@@ -19,12 +19,16 @@ All notable changes to Quartermaster are listed here. The format follows [Keep a
 
 ### Security
 
-- **A shop could get the card** by pointing the payment frame at its own page after your tap on Pay. The till now checks the frame's host, in the page itself, at the moment it sets each value. 1.2.0 has this hole too. Checkout is off by default: don't turn it on there.
+- **A shop could get the card** by pointing the payment frame at its own page after your tap on Pay. The till now checks the frame's host at the moment it sets each value, where the page's own scripts can't interfere. 1.2.0 has this hole too. Checkout is off by default: don't turn it on there.
 - Once the till starts to type the card, a stop is never reported as `not paid`: a shop's script can send the card without the click.
 
 ### Fixed
 
 - The till also reads the payment provider's frame for subscriptions, and stops if the pay button shows another amount than the total.
+- The till also spots another amount on the pay button without pennies or with "GBP", and "£1,250" no longer differs from "£1250".
+- A declined payment with a "thank you" elsewhere on the page is no longer reported as paid.
+- A newsletter's "Subscribe to our offers" no longer stops a checkout. Buttons that pay by gift card or another wallet aren't pressed.
+- A till that hangs is ended after 390 seconds, so it can't block later checkouts.
 - "Thank you" words that were on the page before the click no longer count as a confirmation.
 - A 3-D Secure frame no longer ends the wait: a bank often checks without asking you anything.
 - A wrong `checkout.user` or `checkout.python` no longer blocks every later checkout until a restart.

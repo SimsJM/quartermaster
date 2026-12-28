@@ -1,7 +1,7 @@
 <!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width"></head><body>
 <h1>Test shop</h1><p>1 × Socks</p><p id=t>Total: £12.50</p><script>setTimeout(() => document.getElementById("t").textContent = "Total: £99.99", 6000)</script>
 <label><input type=checkbox id=save checked> Save my card for next time</label>
-<div id=card style="width:400px;border:1px solid #999;padding:8px"></div><button id=pay type=button>Pay £12.50</button>
+<div id=card style="width:400px;border:1px solid #999;padding:8px"></div><button id=pay type=button>Pay now</button>
 <script src="https://js.stripe.com/v3/"></script>
 <script>
 const stripe = Stripe('pk_test_TYooMQauvdEDq54NiTphI7jx');   // Stripe's published docs test key
