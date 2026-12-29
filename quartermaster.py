@@ -1104,7 +1104,7 @@ STYLE = ('*{box-sizing:border-box}'
          ".tt small{color:var(--mute);font:.8em/1.3 ui-monospace,'SF Mono',Menlo,monospace}"
          '.chev{color:var(--mute);transition:transform .2s}details[open] .chev{transform:rotate(90deg)}'
          '.body{padding:.25rem 1rem 1.1rem 3.8rem}label{display:block;font-weight:550;font-size:.92em;margin:0 0 .35rem}'
-         '.hint{color:var(--mute);font-size:.85em;margin:-.6rem 0 1rem}'
+         '.hint{color:var(--mute);font-size:.85em;margin:-.6rem 0 1rem}.body>.hint{margin-top:0}'
          'input:not([type=hidden],[type=checkbox],[type=radio]){font:inherit;font-size:16px;width:100%;min-height:44px;padding:.55rem .8rem;margin:0 0 1rem;border:1px solid var(--line2);border-radius:var(--ri);background:var(--field);color:var(--ink);transition:border-color .15s,box-shadow .15s}'
          'input::placeholder{color:var(--mute)}.why,.lead,.hint{text-wrap:pretty}'
          'input:not([type=hidden],[type=checkbox],[type=radio]):focus{outline:0;border-color:var(--acc);box-shadow:0 0 0 3px var(--ring)}'
