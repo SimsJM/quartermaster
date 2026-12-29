@@ -40,7 +40,7 @@ CODE_SECONDS, CODE_TRIES = 10 * 60, 5
 
 
 class VaultError(Exception):
-    pass
+    field = ""   # the box on the page that was wrong, when it's known
 
 
 def load(path, default=None):
@@ -299,7 +299,7 @@ def _secret_patterns(d):
         if e.get("kind") == "card":
             continue   # cards never go into text; redacting them would let a fill token confirm guessed numbers
         if e.get("kind"):
-            secret = {k for k, _, _, hidden in TYPES[e["kind"]]["fields"] if hidden}
+            secret = {k for k, _, _, hidden, *_ in TYPES[e["kind"]]["fields"] if hidden}
             pairs = [(e["value"][k], "{{" + name + "." + k + "}}") for k in secret if e["value"].get(k)]
         else:
             pairs = [(e["value"], "{{" + name + "}}")]
@@ -349,7 +349,8 @@ def _card_number(v, today):
 
 
 def _month_year(v, today):
-    m = re.fullmatch(r"\s*(\d{1,2})\s*/\s*(\d{2}|\d{4})\s*", v or "")
+    v = re.sub(r"^\s*(\d\d)(\d\d)\s*$", r"\1/\2", v or "")   # the page's box takes four digits and draws the slash
+    m = re.fullmatch(r"\s*(\d{1,2})\s*/\s*(\d{2}|\d{4})\s*", v)
     if not m or not 1 <= int(m[1]) <= 12:
         raise VaultError("is month/year, e.g. 08/28")
     month, year = int(m[1]), int(m[2][-2:]) + 2000
@@ -381,6 +382,21 @@ def _postcode(v, today):
     return v
 
 
+def _months_left(today):
+    """The browser's rule for the expiry box: four digits, from this month to 20 years on."""
+    y = today.year % 100
+    return (f"({'|'.join(f'{m:02d}' for m in range(today.month, 13))}){y:02d}"
+            f"|(0[1-9]|1[0-2])({'|'.join(f'{(y + n) % 100:02d}' for n in range(1, 21))})")
+
+
+# What the browser checks while you type: (pattern, what to say). The checks above decide; these only help, and can't do a card's check digit.
+# Browsers want "-" and "/" escaped inside [ ].
+ANY = (r".*\S.*", "This is needed")
+PRINTED = (r"\s*([A-Za-z0-9]\s*){5,20}", "5 to 20 letters and digits, as printed")
+DAY = (r"\s*(0?[1-9]|[12][0-9]|3[01])[\/.\-](0?[1-9]|1[0-2])[\/.\-][0-9]{4}\s*", "Day/month/year, such as 14/03/2031")
+POSTCODE = (r"\s*\S.{0,8}\S\s*", "2 to 10 characters")
+
+
 def expires_on(kind, value):
     """The last valid day of a card, passport or licence, or None."""
     e = value.get("expiry")
@@ -392,27 +408,27 @@ def expires_on(kind, value):
     return datetime.datetime.strptime(e, "%d/%m/%Y").date()
 
 
-# Each kind of detail: its fields (key, label, check, secret?), what the list may show, and whether it is always tap.
+# Each kind of detail: its fields (key, label, check, secret?, greyed-out example, browser's rule), what the list may show, and whether it is always tap.
 # A new kind is one entry here; the page, the checks and the agents' view follow from it.
 TYPES = {
     "card": {"label": "Card", "tap_only": True, "example": "shopping-card",
              "hint": "Used only at checkout, when it's on: put into the payment provider's box after you tap Pay. Cards are always Tap and are never given to an agent.",
-             "fields": [("number", "Card number", _card_number, True), ("expiry", "Expiry (MM/YY)", _month_year, False),
-                        ("cvv", "Security code", _code(3, 4, "the 3 or 4 digits on the back"), True),
-                        ("postcode", "Billing postcode", _postcode, False), ("holder", "Name on card (optional)", _optional(_text(60)), False)],
+             "fields": [("number", "Card number", _card_number, True, "1234 5678 9012 3456", (r"[ \-]*([0-9][ \-]*){12,19}", "12 to 19 digits")), ("expiry", "Expiry (MM/YY)", _month_year, False, "MMYY", (_months_left, "Month then year, not in the past, such as 0830")),
+                        ("cvv", "Security code", _code(3, 4, "the 3 or 4 digits on the back"), True, "123", (r"[0-9]{3,4}", "3 or 4 digits")),
+                        ("postcode", "Billing postcode", _postcode, False, "SW1A 1AA", POSTCODE), ("holder", "Name on card (optional)", _optional(_text(60)), False, "Alex Smith", (r".{0,60}", "60 characters at most"))],
              "show": lambda v: f"Card ending {v['number'][-4:]} · expires {v['expiry']}"},
     "passport": {"label": "Passport", "example": "passport",
-                 "fields": [("number", "Passport number", _code(5, 20, "letters and digits, as printed"), True),
-                            ("expiry", "Expiry date (DD/MM/YYYY)", _date, False), ("nationality", "Nationality", _text(40), False),
-                            ("holder", "Name as printed", _text(80), False)],
+                 "fields": [("number", "Passport number", _code(5, 20, "letters and digits, as printed"), True, "510234567", PRINTED),
+                            ("expiry", "Expiry date (DD/MM/YYYY)", _date, False, "DD/MM/YYYY", DAY), ("nationality", "Nationality", _text(40), False, "British", ANY),
+                            ("holder", "Name as printed", _text(80), False, "Alex Smith", ANY)],
                  "show": lambda v: f"Passport · expires {v['expiry']}"},
     "licence": {"label": "Driving licence", "example": "driving-licence",
-                "fields": [("number", "Licence number", _code(5, 20, "letters and digits, as printed"), True),
-                           ("expiry", "Expiry date (DD/MM/YYYY)", _date, False)],
+                "fields": [("number", "Licence number", _code(5, 20, "letters and digits, as printed"), True, "SMITH801010A99AB", PRINTED),
+                           ("expiry", "Expiry date (DD/MM/YYYY)", _date, False, "DD/MM/YYYY", DAY)],
                 "show": lambda v: f"Driving licence · expires {v['expiry']}"},
     "address": {"label": "Address", "example": "home-address",
-                "fields": [("line1", "Address line 1", _text(80), False), ("line2", "Address line 2 (optional)", _optional(_text(80)), False),
-                           ("town", "Town or city", _text(60), False), ("postcode", "Postcode", _postcode, False)],
+                "fields": [("line1", "Address line 1", _text(80), False, "12 High Street", ANY), ("line2", "Address line 2 (optional)", _optional(_text(80)), False, "Flat 3", (r".{0,80}", "80 characters at most")),
+                           ("town", "Town or city", _text(60), False, "Bristol", ANY), ("postcode", "Postcode", _postcode, False, "SW1A 1AA", POSTCODE)],
                 "show": lambda v: f"Address · {v['town']}"},
 }
 
@@ -440,11 +456,13 @@ def set_item(kind, name, fields, level="tap", by="ui", today=None):
         raise VaultError("level is open or tap")
     today = today or datetime.date.today()
     value = {}
-    for key, label, check, _ in t["fields"]:
+    for key, label, check, *_ in t["fields"]:
         try:
             value[key] = check(fields.get(key, ""), today)
         except VaultError as e:
-            raise VaultError(f"{label.split(' (')[0]} {e}")
+            wrong = VaultError(f"{label.split(' (')[0]} {e}")
+            wrong.field = key
+            raise wrong
     with details_write():
         d = load(DETAILS)
         if name in d:
@@ -1095,7 +1113,16 @@ STYLE = ('*{box-sizing:border-box}'
          '@media(max-width:480px){.body{padding-left:1rem}}.muted{color:var(--mute);font-size:.9em}'
          '.solo form{text-align:left;margin-top:1.5rem}'
          '.solo form:not(.out) button{width:100%;background:var(--acc);color:var(--on);border-color:transparent}'
-         '.out,.solo .out{text-align:center}.solo .lead{margin:.25rem auto 0}.code{font-family:ui-monospace,monospace;letter-spacing:.35em}''.solo .back a{display:inline;margin:1rem 0 0;padding:0;background:none;color:var(--mute);font-weight:500}'
+         '.out,.solo .out{text-align:center}.solo .lead{margin:.25rem auto 0}.code{font-family:ui-monospace,monospace;letter-spacing:.35em}'
+         '.hid:not(:placeholder-shown){-webkit-text-security:disc}.sec:has(:checked) .hid{-webkit-text-security:none}'
+         '.sec,.exp{position:relative}.show{position:absolute;top:0;right:0;display:flex;gap:.35rem;align-items:center;margin:0;color:var(--mute);cursor:pointer}'
+         '.show input{width:16px;height:16px;margin:0;accent-color:var(--acc)}'
+         '.exp input:not([type=hidden],[type=checkbox],[type=radio]),.exp::after{font:16px/24px ui-monospace,Menlo,monospace}.exp input{letter-spacing:1ch}'
+         ".exp::after{content:'/';position:absolute;top:10px;left:calc(.8rem + 1px + 3ch);pointer-events:none}.exp:has(:placeholder-shown)::after{color:var(--mute)}"
+         '.add input[pattern]{margin:0}.rule{display:block;visibility:hidden;color:var(--mute);font-size:.82em;line-height:1.3rem;margin:.1rem 0 .55rem}'
+         'input:invalid:not(:placeholder-shown)+.rule{visibility:visible}input:user-invalid+.rule{visibility:visible;color:var(--bad)}'
+         '.add input:not([type=hidden],[type=checkbox],[type=radio]):user-invalid{border-color:var(--bad)}'
+         '.solo .back a{display:inline;margin:1rem 0 0;padding:0;background:none;color:var(--mute);font-weight:500}'
          '.out button,.bar button{border:0;background:none;color:var(--mute);min-height:36px;padding:.4rem .6rem}'
          '.out button:hover,.bar button:hover{color:var(--ink)}.bar nav{display:flex;gap:.25rem}'
          ':root{color-scheme:light dark;--fs:15px;--w:38rem;--h1:1.75rem;--r:12px;--ri:8px;--bg:#fbfbfa;--card:#fff;--raised:#fff;--field:#fff;--ink:#18181b;--mute:#6b6b70;--line:#ececea;--line2:#e2e2df;--fill:#f2f2f0;--fill2:#d9d9d6;--hover:#fafaf9;--acc:#17603d;--on:#fff;--accsoft:#e6f2eb;--acctext:#145535;--ring:rgba(23,96,61,.2);--danger:#dc2626;--barbg:rgba(251,251,250,.8);--shadow:0 0 0 1px var(--line2),0 1px 2px rgba(0,0,0,.04);--btnshadow:inset 0 1px 0 rgba(255,255,255,.2),0 1px 2px rgba(0,0,0,.2);--okbg:#ebf7ee;--ok:#18663a;--badbg:#fdecea;--bad:#b42318}'
@@ -1151,10 +1178,13 @@ def reset_page(note="", status=200):
                 "<p class=back><a href=/>Back</a></p>", status)
 
 
-def details_page(note="", opened="", name="", kind="text"):
+def details_page(note="", opened="", name="", kind="text", failed="", wrong=""):
     """Create, update and delete. Read stops at names and levels: values are never sent back to the browser.
-    opened: the row to show open (the one just changed). name: refills Add's name after an error (never the value)."""
+    opened: the row to show open (the one just changed). name: refills Add's name after an error (never the value).
+    failed: the error from Add, shown at its form; wrong: the box to put the cursor in."""
     say = {"open": "An agent gets it at once.", "tap": "An agent never sees it. It's filled into a message only after you tap Approve on Quartermaster's Telegram bot."}
+
+    details = load(DETAILS)
 
     def level(chosen, form=""):   # a segmented control of two radios; CSS shows the chosen one's meaning
         fa = f" form={form}" if form else ""
@@ -1174,17 +1204,38 @@ def details_page(note="", opened="", name="", kind="text"):
                 f"<form class=del method=post action=/delete><input type=hidden name=name value='{n}'>"
                 f"<label class=sure><input type=checkbox name=confirm value=yes required> I'm sure</label><button>Delete</button></form></div></details></li>")
 
+    def box(id, name, label, example, rule=None, secret=False, more=""):
+        """One labelled input. With a rule, what's wrong shows under it as you type (CSS only, no script)."""
+        pattern, says = rule or ("", "")
+        if callable(pattern):
+            pattern = pattern(datetime.date.today())
+        if rule:
+            more += f" pattern='{pattern}' title='{says}' aria-describedby={id}-r"
+        more += "" if "(optional)" in label or not rule else " required"
+        more += " autofocus" if wrong and id == f"{kind}-{wrong}" else ""
+        more += " inputmode=numeric" if "[0-9]" in pattern and "/" not in pattern else " autocapitalize=characters" if name == "postcode" else ""
+        says = f"<small class=rule id={id}-r>{says}</small>" if rule else ""
+        if secret:   # type=text, hidden by CSS: a password box can't be shown without a script. No spellcheck: some browsers send that text away
+            return (f"<div class=sec><label for={id}>{label}</label><input id={id} name={name} class=hid autocomplete=off autocapitalize=off autocorrect=off "
+                    f"spellcheck=false placeholder='{example}'{more}>{says}"
+                    f"<label class=show><input type=checkbox autocomplete=off aria-label='Show {label.lower()}'>Show</label></div>")
+        field = f"<input id={id} name={name} autocomplete=off placeholder='{example}'{more}>{says}"
+        if example == "MMYY":   # four digits; the slash is drawn by CSS
+            field = f"<div class=exp>{field.replace('<input', '<input inputmode=numeric maxlength=4')}</div>"
+        return f"<label for={id}>{label}</label>{field}"
+
+    def name_box(id, what, example, refill):
+        return box(id, "name", f"Name for this {what}", example, (r".*[A-Za-z0-9].*", "Needs a letter or a digit"),
+                   more=f"{refill} maxlength=40 autocapitalize=off spellcheck=false")
+
     def add_form(kind):   # one form per kind; the picker above shows one at a time (CSS only, no script)
         t = TYPES[kind]
-        refill = f" value='{html.escape(name, quote=True)}'" if name and kind == chosen else ""
-        rows = "".join(
-            f"<label for={kind}-{key}>{label}</label><input id={kind}-{key} name={key} autocomplete=off"
-            f"{' type=password' if secret else ''}{'' if '(optional)' in label else ' required'}>"
-            for key, label, _, secret in t["fields"])
+        usual = name if name and kind == chosen else "" if t["example"] in details else t["example"]   # a free name, ready to use
+        refill = f" value='{html.escape(usual, quote=True)}'" if usual else ""
+        rows = "".join(box(f"{kind}-{key}", key, label, example, rule, secret) for key, label, _, secret, example, rule in t["fields"])
         return (f"<form class='card add f-{kind}' method=post action=/add><input type=hidden name=kind value={kind}>"
                 + (f"<p class=hint>{t['hint']}</p>" if t.get("hint") else "")
-                + f"<label for={kind}-n>Name</label><input id={kind}-n name=name{refill} required pattern='[a-z0-9][a-z0-9-]{{0,39}}' "
-                f"placeholder='{t['example']}' autocapitalize=off spellcheck=false>{rows}"
+                + f"{name_box(f'{kind}-n', t['label'].lower(), t['example'], refill)}{rows}"
                 + ("" if t.get("tap_only") else level("tap")) + f"<button class=go>Add {t['label'].lower()}</button></form>")
 
     def row(k, v):
@@ -1195,8 +1246,7 @@ def details_page(note="", opened="", name="", kind="text"):
         return (f"<li><details name=rows{' open' if k == opened else ''}><summary><span class='ic {lv}'>{ICONS[lv]}</span>"
                 f"<span class=tt><b>{n.replace('-', ' ').capitalize()}</b>{slug}</span><span class='pill {lv}'>{lv.capitalize()}</span>{ICONS['chev']}</summary>"
                 f"<div class=body><form id={f} method=post action=/update><input type=hidden name=name value='{n}'>"
-                f"<label for=v-{n}>New value</label><input id=v-{n} name=value type=password autocomplete=off placeholder='Leave blank to keep it'>"
-                f"{level(lv, f)}<button class=go>Save</button></form>"
+                f"{box(f'v-{n}', 'value', 'New value', 'Leave blank to keep it', secret=True)}{level(lv, f)}<button class=go>Save</button></form>"
                 f"<form class=del method=post action=/delete><input type=hidden name=name value='{n}'>"
                 f"<label class=sure><input type=checkbox name=confirm value=yes required> I'm sure</label><button>Delete</button></form></div></details></li>")
     chosen = kind if kind in TYPES else "text"
@@ -1204,16 +1254,13 @@ def details_page(note="", opened="", name="", kind="text"):
     picks = [("text", "Detail")] + [(k, t["label"]) for k, t in TYPES.items()]
     picker = ("<div class=kinds role=radiogroup aria-label='What are you adding?'>"
               + "".join(f"<label><input type=radio name=pick id=k-{k}{' checked' if k == chosen else ''}>{lbl}</label>" for k, lbl in picks) + "</div>")
-    details = load(DETAILS)
     rows = ("<ul class=list>" + "".join(row(k, v) for k, v in sorted(details.items())) + "</ul>") if details \
         else "<p class=empty>Nothing here yet. Add the first detail below.</p>"
     return page("Quartermaster", f"<header class=bar><span class=brand>{ICONS['brand']}Quartermaster</span><nav>"
                 f"<form method=post action=/logout><button>Sign out</button></form></nav></header><main>{note}<h1>Your details</h1>"
-                f"{rows}<h2>Add</h2><div class=adder>{picker}<form class='card add f-text' method=post action=/add><input type=hidden name=kind value=text>"
-                f"<label for=n>Name</label><input id=n name=name{refill} required pattern='[a-z0-9][a-z0-9-]{0,39}' placeholder='driving-licence' autocapitalize=off spellcheck=false>"
-                "<p class=hint>Lower case, digits and dashes.</p>"
-                "<label for=v>Value</label><input id=v name=value type=password autocomplete=off required placeholder='Hidden as you type'>"
-                f"{level('tap')}<button class=go>Add detail</button></form>" + "".join(add_form(k) for k in TYPES) + "</div>"
+                f"{rows}<h2>Add</h2>{failed}<div class=adder>{picker}<form class='card add f-text' method=post action=/add><input type=hidden name=kind value=text>"
+                f"{name_box('n', 'detail', 'email', refill)}"
+                f"{box('v', 'value', 'Value', 'Hidden as you type', ANY, True)}{level('tap')}<button class=go>Add detail</button></form>" + "".join(add_form(k) for k in TYPES) + "</div>"
                 "<form method=post action=/forgot class=out><button>Send a code to change password</button></form></main>")
 
 
@@ -1335,9 +1382,11 @@ def ui_app():
             try:
                 note = action(f)
             except VaultError as e:
-                e = str(e)
-                return details_page(f"<p class=err role=alert>{html.escape(e[:1].upper() + e[1:])}</p>", f.get("name", ""),
-                                    f.get("name", "") if action is do_add else "", f.get("kind", "text") if action is do_add else "text")
+                says = html.escape(str(e)[:1].upper() + str(e)[1:])
+                if action is do_add:   # values never go back into the page, so say that they're gone
+                    return details_page(name=f.get("name", ""), kind=f.get("kind", "text"), wrong=e.field,
+                                        failed=f"<p class=err role=alert>{says}. Nothing you typed was kept, so fill in the form again.</p>")
+                return details_page(f"<p class=err role=alert>{says}</p>", f.get("name", ""))
             r = RedirectResponse("/", 303)   # so reloading the page can't send the form twice
             r.set_cookie("av_note", urllib.parse.quote(urllib.parse.urlencode({"m": note, "o": f.get("name", "")}), safe=""),
                          max_age=60, secure=True, httponly=True, samesite="strict")
@@ -1345,6 +1394,7 @@ def ui_app():
         return handler
 
     def do_add(f):
+        f["name"] = re.sub(r"[^a-z0-9]+", "-", re.sub("['’]", "", f.get("name", "").lower())).strip("-")   # "My Card" is saved as my-card
         kind = f.get("kind", "text")
         if kind != "text":
             set_item(kind, f.get("name", ""), f, f.get("level", "tap"))

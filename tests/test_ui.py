@@ -84,11 +84,16 @@ s, body, _, _ = req("POST", "/add", {"name": "passport", "value": "OTHER", "leve
 assert "already exists" in body and V.load(V.DETAILS)["passport"]["value"] == "123456789"
 s, _, _, _ = req("POST", "/update", {"name": "passport", "value": "EVIL", "level": "open"}, cookie=COOKIE, origin="https://evil.example")
 assert s == 403 and V.load(V.DETAILS)["passport"]["value"] == "123456789"
-s, body, _, _ = req("POST", "/add", {"name": "Bad Name", "value": "x", "level": "open"}, cookie=COOKIE)
-assert "lower case" in body and "Bad Name" not in V.load(V.DETAILS)
+for bad in ("!!!", "", "a" * 41):
+    s, body, _, _ = req("POST", "/add", {"name": bad, "value": "x", "level": "open"}, cookie=COOKIE)
+    assert "lower case" in body and len(V.load(V.DETAILS)) == 2, bad
+s, body, _, _ = save("/add", {"name": " Alex\u2019s  E-mail ", "value": "x", "level": "open"})
+assert "Added alexs-e-mail (open)" in body and V.load(V.DETAILS)["alexs-e-mail"]["value"] == "x", body
+save("/delete", {"name": "alexs-e-mail", "confirm": "yes"})
 s, body, _, _ = req("POST", "/add", {"name": "<script>", "value": "x", "level": "open"}, cookie=COOKIE)
-assert "<script>" not in body
-print("add: saved, value not echoed; duplicate refused; other-site post refused; bad names refused")
+assert "<script>" not in body and "script" in V.load(V.DETAILS), "saved as plain letters"
+save("/delete", {"name": "script", "confirm": "yes"})
+print("add: saved, value not echoed; duplicate refused; other-site post refused; names tidied, unusable ones refused")
 
 s, body, _, _ = save("/update", {"name": "passport", "level": "open", "value": ""})
 assert "Updated passport: open" in body and V.load(V.DETAILS)["passport"] == {"value": "123456789", "level": "open"}, body
@@ -104,14 +109,28 @@ s, body, _, _ = req("GET", "/", cookie=COOKIE)
 for k in ("text", "card", "passport", "licence", "address"):
     assert f"id=k-{k}" in body and f"f-{k}" in body, k
 assert "id=k-text checked" in body and ":has(#k-card:checked)" in body
+assert "<script" not in body and "type=password" not in body and "placeholder='MMYY'" in body
+hidden = re.findall(r"<div class=sec>.*?</div>", body)
+assert len(hidden) == 6 and all("class=hid" in h and "spellcheck=false" in h and "aria-label='Show " in h and " checked" not in h for h in hidden), hidden
+for k, t in V.TYPES.items():
+    for key, _, _, secret, *_ in t["fields"]:
+        assert (f"id={k}-{key} name={key} class=hid" in body) == secret, f"{k} {key}: hidden exactly when it's secret"
+assert body.count("class=rule") == body.count(" pattern=") == 2 + sum(1 + len(t["fields"]) for t in V.TYPES.values()), "each box says its own rule"
+assert body.count("inputmode=numeric") == 3, "card number, expiry and security code"
+print("boxes: secret ones start hidden, each with its own Show; examples are greyed out")
 print("add: a picker with one form per kind (Detail, Card, Passport, Driving licence, Address)")
-CARD = {"kind": "card", "name": "shop-card", "number": "4111 1111 1111 1111", "expiry": "08/30", "cvv": "737", "postcode": "sw1a 1aa", "holder": ""}
+CARD = {"kind": "card", "name": "shop-card", "number": "4111 1111 1111 1111", "expiry": "0830", "cvv": "737", "postcode": "sw1a 1aa", "holder": ""}
 s, body, _, _ = req("POST", "/add", {**CARD, "number": "4111 1111 1111 1112"}, cookie=COOKIE)
 assert "id=k-card checked" in body, "after an error, the card form stays open"
+number = re.search(r"<input id=card-number [^>]*>", body)[0]
+assert body.count(" autofocus") == 1 and "autofocus" in number and "inputmode=numeric" in number, "the cursor goes to the wrong box"
+assert body.index("<h2>Add") < body.index("check the digits") < body.index("Nothing you typed was kept") < body.index("class=adder"), "the error is at the form"
+assert "4111" not in body and "SW1A 1AA" in body and "sw1a" not in body, "only the name comes back"
 assert "check the digits" in body and "shop-card" not in V.load(V.DETAILS), body[-500:]
 s, body, _, _ = req("POST", "/add", CARD, cookie=COOKIE)
 assert s == 303 and V.load(V.DETAILS)["shop-card"]["value"]["number"] == "4111111111111111", (s, body)
 s, body, _, _ = req("GET", "/", cookie=COOKIE)
+assert "id=card-n name=name autocomplete=off placeholder='shopping-card' value='shopping-card'" in body, "a free name is filled in"
 assert "ending 1111" in body and "08/30" in body and "4111111111111111" not in body and "737" not in body, body
 s, body, _, _ = req("POST", "/update", {"name": "shop-card", "level": "open", "value": ""}, cookie=COOKIE)
 assert V.load(V.DETAILS)["shop-card"]["level"] == "tap"

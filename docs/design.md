@@ -27,6 +27,8 @@ Linear and Vercel's precision, with a dark green accent. Compact 15px system typ
 ## Rules
 
 - **Hard limits (security):** no JavaScript, no external files (fonts, icons, images), all CSS in the one `STYLE` string, icons only as inline SVG (`ICONS`), never a value in the HTML. Form actions and field names never change. Every interaction below is plain HTML: radios, checkboxes and `<details>`, styled with CSS (`:has`, `appearance:none`).
+- **Sensitive boxes** are text boxes hidden by CSS (`-webkit-text-security`), not password boxes: only those can be shown without JavaScript. Each has its own **Show** tick box, off at first. Spellcheck is off, because some browsers send that text away. A card's expiry takes four digits and CSS draws the slash.
+- **Rules under the boxes:** each box has a browser `pattern` and a line that says it. The line is grey while you type and red once you leave the box wrong (`:invalid`, `:user-invalid`). It keeps its space, so the form doesn't jump. The server's checks still decide; `test_unit.py` compares the two.
 - **Colour does jobs only.** Green = the primary action, focus, the chosen level's meaning and anything marked **tap**. Red = delete once armed, and errors. Everything else is neutral.
 - **Words:** short, plain, warm, no ceremony. The page names no agent ("your agents", "an agent"). Write-only is said once, at the top.
 - **The word "plate" must not appear in the sign-in page's HTML**, CSS included: `test_ui.py` checks for it (this is why the segmented control uses `grid-auto-flow` rather than `grid-template-…`).

@@ -59,13 +59,28 @@ def selftest():
     import datetime as dt
     T = dt.date(2026, 12, 16)
     card = lambda **k: {"number": "4111 1111 1111 1111", "expiry": "8/2030", "cvv": "123", "postcode": "sw1a 1aa", "holder": "A Person", **k}
-    for bad in (card(number="4111 1111 1111 1112"), card(expiry="13/30"), card(expiry="01/20"), card(cvv="12"), card(postcode="")):
+    for bad in (card(number="4111 1111 1111 1112"), card(expiry="13/30"), card(expiry="01/20"), card(expiry="2030"), card(expiry="830"), card(cvv="12"), card(postcode="")):
         try:
             set_item("card", "c", bad, today=T)
             raise AssertionError(f"card {bad!r} must be refused")
         except VaultError:
             pass
     set_item("card", "shop", card(), level="open", by="cli", today=T)   # level ignored: cards are always tap
+    assert TYPES["card"]["fields"][1][2]("0830", T) == "08/30", "the page's box sends four digits"
+    # the browser's rules must never refuse what the server takes, and catch the common slips
+    import re
+    for kind, field, good, bad in (("card", "number", ("4111 1111 1111 1111", "4111-1111-1111-1111", "378282246310005"), ("4111 1111", "4111x", "4" * 20)),
+                                   ("card", "expiry", ("1226", "0830", "0127", "1246"), ("1126", "1330", "0026", "083", "2030")),
+                                   ("card", "cvv", ("123", "1234"), ("12", "12a", "12345")), ("card", "postcode", ("sw1a 1aa", "D4"), ("", "x", "x" * 11)),
+                                   ("passport", "expiry", ("14/03/2031", "1-3-2031", "14.03.2031"), ("14/03/31", "32/01/2031", "14/13/2031")),
+                                   ("licence", "number", ("SMITH801010A99AB", "smith 801010"), ("abc", "a_b_c_d_e")), ("address", "town", ("Bristol",), ("", "  "))):
+        rule = next(f[5][0] for f in TYPES[kind]["fields"] if f[0] == field)
+        rule = rule(T) if callable(rule) else rule
+        check = next(f[2] for f in TYPES[kind]["fields"] if f[0] == field)
+        for v in good:
+            assert re.fullmatch(rule, v) and check(v, T), (kind, field, v)
+        for v in bad:
+            assert not re.fullmatch(rule, v), (kind, field, v)
     c = load(DETAILS)["shop"]
     assert c["level"] == "tap" and c["value"] == {"number": "4111111111111111", "expiry": "08/30", "cvv": "123", "postcode": "SW1A 1AA", "holder": "A Person"}
     for attempt in (lambda: set_detail("shop", "open"), lambda: set_detail("shop", "tap", "x"), lambda: set_item("card", "shop", card(), today=T)):
