@@ -127,13 +127,69 @@ assert body.count(" autofocus") == 1 and "autofocus" in number and "inputmode=nu
 assert body.index("id=card-n ") < body.index("check the digits") < body.index("Nothing you typed was kept") < body.index("id=card-number ") and body.count("role=alert") == 1, "the error is above the wrong box"
 assert "4111" not in body and "SW1A 1AA" in body and "sw1a" not in body, "only the name comes back"
 assert "check the digits" in body and "shop-card" not in V.load(V.DETAILS), body[-500:]
-s, body, _, _ = req("POST", "/add", CARD, cookie=COOKIE)
+s, body, _, _ = req("POST", "/add", {**CARD, "postcode": "m1 2zz"}, cookie=COOKIE)   # not the greyed-out example
 assert s == 303 and V.load(V.DETAILS)["shop-card"]["value"]["number"] == "4111111111111111", (s, body)
 s, body, _, _ = req("GET", "/", cookie=COOKIE)
 assert "id=card-n name=name autocomplete=off placeholder='shopping-card' value='shopping-card'" in body, "a free name is filled in"
 assert "ending 1111" in body and "08/30" in body and "4111111111111111" not in body and "737" not in body, body
 s, body, _, _ = req("POST", "/update", {"name": "shop-card", "level": "open", "value": ""}, cookie=COOKIE)
 assert V.load(V.DETAILS)["shop-card"]["level"] == "tap"
+
+
+def row(body, name):
+    return next(r for r in re.findall(r"<li>.*?</li>", body) if f"name=name value='{name}'" in r)
+
+
+def nothing_leaks(body, *typed):
+    """No stored value anywhere in the HTML (but for each row's one-line summary), nothing typed, and no id twice."""
+    ids = re.findall(r"<[^>]*? id=([^ >]+)", body)
+    assert len(ids) == len(set(ids)), sorted(i for i in ids if ids.count(i) > 1)
+    page = re.sub(r"<small>[^<]*</small>", "", body)
+    for name, e in V.load(V.DETAILS).items():
+        for v in (e["value"].values() if e.get("kind") else [e["value"]]):
+            assert not v or v not in page.replace(V.STYLE, "").replace(V.FAVICON, ""), f"a value of {name} is in the page"
+    for v in typed:
+        assert v not in body, "what was typed came back"
+    for tag in re.findall(r"<input[^>]*>", "".join(re.findall(r"<li>.*?</li>", body))):
+        assert "type=" in tag or " value=" not in tag, tag   # only hidden names, kinds, levels and ticks have a value
+
+
+HOME = {"kind": "address", "name": "home", "line1": "7 Mill Lane", "line2": "Flat 9", "town": "Leeds", "postcode": "LS1 4DY", "level": "tap"}
+save("/add", HOME)
+save("/add", {**HOME, "name": "work", "line1": "88 Dock Road"})
+s, body, _, _ = save("/add", {"kind": "text", "name": "r", "value": "zebra-seven", "level": "tap"})   # "r" is also the end of a rule's id
+nothing_leaks(body)
+edit = row(body, "shop-card")
+assert "delete it and add" not in body and "Always Tap" in edit and "name=level" not in edit and " required" not in edit.split("class=del")[0], edit
+assert edit.count("placeholder='Leave blank to keep it'") == 5 and "id=e-shop-card-number name=number class=hid" in edit and edit.count("inputmode=numeric") == 3, edit
+assert row(body, "home").count("name=level") == 2 and "id=e-home-line1" in body and "id=e-work-line1" in body
+auto = {re.search(r"id=([^ ]+)", t)[1]: re.search(r"autocomplete=([^ >]+)", t)[1] for t in re.findall(r"<input id=[^>]*>", body)}
+names = {"line1": "address-line1", "line2": "address-line2", "town": "address-level2", "postcode": "postal-code"}
+assert {i: a for i, a in auto.items() if a != "off"} == {f"{p}-{k}": a for p in ("address", "e-home", "e-work") for k, a in names.items()}, "only address boxes may be filled in by the browser"
+before = V.load(V.DETAILS)
+s, body, _, _ = save("/update", {"kind": "card", "name": "shop-card", "number": "", "expiry": "", "cvv": "8642", "postcode": "", "holder": "", "level": "open"})
+assert "Updated shop-card." in body and V.load(V.DETAILS) == {**before, "shop-card": {**before["shop-card"], "value": {**before["shop-card"]["value"], "cvv": "8642"}}}, "one field changed, still tap"
+assert "<details name=rows open>" in row(body, "shop-card") and body.count("name=rows open") == 1
+nothing_leaks(body)
+before = V.load(V.DETAILS)
+s, body, _, _ = req("POST", "/update", {"kind": "card", "name": "shop-card", "number": "4111 1111 1111 1112", "cvv": "9753", "level": "tap"}, cookie=COOKIE)
+edit = row(body, "shop-card")
+assert s == 200 and V.load(V.DETAILS) == before, "a bad field changes nothing"
+assert "<details name=rows open>" in edit and body.count(" autofocus") == 1 and "autofocus" in re.search(r"<input id=e-shop-card-number [^>]*>", body)[0]
+assert edit.index("check the digits") < edit.index("id=e-shop-card-number ") and body.count("role=alert") == 1 and "Nothing was saved" in edit, "the error is above the wrong box"
+nothing_leaks(body, "4111 1111", "9753")
+s, body, _, _ = save("/update", {"kind": "address", "name": "home", "line1": "", "line2": "", "clear-line2": "yes", "town": "", "postcode": "", "level": "open"})
+assert V.load(V.DETAILS)["home"] == {"kind": "address", "level": "open", "value": {"line1": "7 Mill Lane", "line2": "", "town": "Leeds", "postcode": "LS1 4DY"}}
+assert V.load(V.DETAILS)["work"] == before["work"]
+before = V.load(V.DETAILS)
+for f in ({"kind": "card", "name": "home", "cvv": "9753"}, {"kind": "address", "name": "nowhere", "town": "Yorkby"}, {"kind": "address", "name": "r", "town": "Yorkby"},
+          {"kind": "address", "name": "home", "town": "Yorkby", "level": "public"}, {"kind": "text", "name": "home", "value": "Yorkby"}, {"name": "home", "value": "Yorkby"}):
+    s, body, _, _ = req("POST", "/update", {"level": "tap", **f}, cookie=COOKIE)
+    assert s == 200 and body.count("role=alert") == 1 and V.load(V.DETAILS) == before, f
+    nothing_leaks(body, "9753", "Yorkby")
+for n in ("home", "work", "r"):
+    save("/delete", {"name": n, "confirm": "yes"})
+print("edit: blank keeps, one field changes, a bad one changes nothing; no value in the page; ids unique; only addresses autofill")
 s, body, _, _ = req("POST", "/delete", {"name": "shop-card", "confirm": "yes"}, cookie=COOKIE)
 assert "shop-card" not in V.load(V.DETAILS)
 print("card: invalid refused; added; page shows only last 4 and expiry; can't be made open; delete works")
@@ -212,6 +268,7 @@ assert s == 403
 print("address not allowed: 403")
 
 log = V.log_text()
+assert not any(v in log for v in ("8642", "9753", "7 Mill Lane", "LS1 4DY", "Yorkby")) and '"kind": "address"' in log
 assert "4111111111111111" not in log and "737" not in log and "987654321" not in log and "123456789" not in log and "AB12" not in log and PW not in log and NEW not in log and CODE not in log and '"by": "ui"' in log
 print("log: no values, no password")
 print("ui ok")

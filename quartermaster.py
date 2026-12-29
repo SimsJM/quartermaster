@@ -465,8 +465,9 @@ def summary(kind, value, today=None):
     return text
 
 
-def set_item(kind, name, fields, level="tap", by="ui", today=None):
-    """Add a structured detail (card, passport, licence, address). Values checked, never echoed. Replace = delete and add."""
+def set_item(kind, name, fields, level="tap", by="ui", today=None, edit=False):
+    """Add a structured detail (card, passport, licence, address), or edit a saved one. Values checked, never echoed.
+    An edit keeps, unchecked, each field that comes in blank; a "clear-<field>" empties an optional one."""
     if kind not in TYPES:
         raise VaultError(f"unknown kind {kind!r}")
     t = TYPES[kind]
@@ -477,17 +478,22 @@ def set_item(kind, name, fields, level="tap", by="ui", today=None):
         raise VaultError("level is open or tap")
     today = today or datetime.date.today()
     value = {}
-    for key, label, check, *_ in t["fields"]:
-        try:
-            value[key] = check(fields.get(key, ""), today)
-        except VaultError as e:
-            wrong = VaultError(f"{label.split(' (')[0]} {e}")
-            wrong.field = key
-            raise wrong
     with details_write():
         d = load(DETAILS)
-        if name in d:
-            raise VaultError(f"{name} already exists. Delete it first to replace it")
+        if edit and d.get(name, {}).get("kind") != kind:   # the page was open while it was deleted or replaced
+            raise VaultError(f"there's no {t['label'].lower()} called {name} any more, so nothing was saved")
+        if not edit and name in d:
+            raise VaultError(f"{name} already exists. Change it in its row")
+        for key, label, check, *_ in t["fields"]:
+            if edit and not fields.get(key, "").strip() and not fields.get(f"clear-{key}"):
+                value[key] = d[name]["value"].get(key, "")
+                continue
+            try:
+                value[key] = check(fields.get(key, ""), today)
+            except VaultError as e:
+                wrong = VaultError(f"{label.split(' (')[0]} {e}")
+                wrong.field = key
+                raise wrong
         d[name] = {"kind": kind, "level": level, "value": value}
         save(DETAILS, d)
     log("set", name=name, level=level, kind=kind, by=by)
@@ -993,7 +999,7 @@ def set_detail(name, level, value=None, by="cli"):
         if kind == "card" and level != "tap":
             raise VaultError("cards are always tap")
         if kind and value is not None:
-            raise VaultError(f"a {TYPES[kind]['label'].lower()} can't be edited. Delete it and add it again to replace it")
+            raise VaultError(f"a {TYPES[kind]['label'].lower()} can't be changed here. Change it in its row on the web page")
         if kind:   # structured: only the level changes
             d[name]["level"] = level
             save(DETAILS, d)
@@ -1140,9 +1146,10 @@ STYLE = ('*{box-sizing:border-box}'
          '.show input{width:16px;height:16px;margin:0;accent-color:var(--acc)}'
          '.exp input:not([type=hidden],[type=checkbox],[type=radio]),.exp::after{font:16px/24px ui-monospace,Menlo,monospace}.exp input{letter-spacing:1ch}'
          ".exp::after{content:'/';position:absolute;top:10px;left:calc(.8rem + 1px + 3ch);pointer-events:none}.exp:has(:placeholder-shown)::after{color:var(--mute)}"
-         '.add input[pattern]{margin:0}.rule{display:block;visibility:hidden;color:var(--mute);font-size:.82em;line-height:1.3rem;margin:.1rem 0 .55rem}'
+         '.keep:has(:placeholder-shown)::after{content:none}.keep input::placeholder{letter-spacing:0;font-family:system-ui,sans-serif}'
+         ':is(.add,.body) input[pattern]{margin:0}.rule{display:block;visibility:hidden;color:var(--mute);font-size:.82em;line-height:1.3rem;margin:.1rem 0 .55rem}'
          'input:invalid:not(:placeholder-shown)+.rule{visibility:visible}input:user-invalid+.rule{visibility:visible;color:var(--bad)}'
-         '.add input:not([type=hidden],[type=checkbox],[type=radio]):user-invalid{border-color:var(--bad)}'
+         ':is(.add,.body) input:not([type=hidden],[type=checkbox],[type=radio]):user-invalid{border-color:var(--bad)}'
          '.solo .back a{display:inline;margin:1rem 0 0;padding:0;background:none;color:var(--mute);font-weight:500}'
          '.out button,.bar button{border:0;background:none;color:var(--mute);min-height:36px;padding:.4rem .6rem}'
          '.out button:hover,.bar button:hover{color:var(--ink)}.bar nav{display:flex;gap:.25rem}.bar button{white-space:nowrap}@media(max-width:370px){.bar{padding:.6rem .5rem}.bar .brand{font-size:.9em;gap:.3rem}.bar nav{gap:0}.bar button{padding:.4rem .3rem;font-size:.85em}}'
@@ -1206,11 +1213,11 @@ def reset_page(note="", status=200):
 def details_page(note="", opened="", name="", kind="card", failed="", wrong=""):
     """Create, update and delete. Read stops at names and levels: values are never sent back to the browser.
     opened: the row to show open (the one just changed). name: refills Add's name after an error (never the value).
-    failed: the error from Add; wrong: the field it's about, if known (else the name)."""
+    failed: the error from Add, or from the opened row; wrong: the field it's about, if known (else Add's name box)."""
     say = {"open": "An agent gets it at once.", "tap": "An agent never sees it. It's filled into a message only after you tap Approve on Quartermaster's Telegram bot."}
 
     details = load(DETAILS)
-    bad = "n" if kind not in TYPES else f"{kind}-{wrong or 'n'}"
+    bad = f"e-{opened}-{wrong}" if opened else "n" if kind not in TYPES else f"{kind}-{wrong or 'n'}"
 
     def level(chosen, form=""):   # a segmented control of two radios; CSS shows the chosen one's meaning
         fa = f" form={form}" if form else ""
@@ -1218,40 +1225,53 @@ def details_page(note="", opened="", name="", kind="card", failed="", wrong=""):
         return (f"<fieldset class=lvl><legend>Level</legend><div class=seg>{segs}</div>"
                 f"<p class=why><span class=o>{say['open']}</span><span class=t>{say['tap']}</span></p></fieldset>")
 
-    def item_row(k, v):   # a structured detail: only its summary is shown; level can change, the value can't
+    def item_row(k, v):   # a structured detail: only its summary is shown, and a blank box keeps what's saved
         n, kind, lv, f = html.escape(k, quote=True), v["kind"], v["level"], f"u-{k}"
         tap_only = TYPES[kind].get("tap_only")
-        change = "" if tap_only else (f"<form id={f} method=post action=/update><input type=hidden name=name value='{n}'>"
-                                      f"{level(lv, f)}<button class=go>Save</button></form>")
         return (f"<li><details name=rows{' open' if k == opened else ''}><summary><span class='ic {lv}'>{ICONS[lv]}</span>"
                 f"<span class=tt><b>{n.replace('-', ' ').capitalize()}</b><small>{html.escape(summary(kind, v['value']))}</small></span>"
                 f"<span class='pill {lv}'>{lv.capitalize()}</span>{ICONS['chev']}</summary>"
-                f"<div class=body><p class=hint>{'Always Tap. ' if tap_only else ''}To change the details, delete it and add it again.</p>{change}"
+                f"<div class=body>{'<p class=hint>Always Tap.</p>' if tap_only else ''}"
+                f"<form id={f} method=post action=/update><input type=hidden name=name value='{n}'><input type=hidden name=kind value={kind}>"
+                f"{boxes(kind, f'e-{n}', keep=True)}{'' if tap_only else level(lv, f)}<button class=go>Save</button></form>"
                 f"<form class=del method=post action=/delete><input type=hidden name=name value='{n}'>"
                 f"<label class=sure><input type=checkbox name=confirm value=yes required> I'm sure</label><button>Delete</button></form></div></details></li>")
 
-    def box(id, name, label, example, rule=None, secret=False, more=""):
-        """One labelled input. With a rule, what's wrong shows under it as you type (CSS only, no script)."""
+    def box(id, name, label, example, rule=None, secret=False, more="", kind="", keep=False):
+        """One labelled input. With a rule, what's wrong shows under it as you type (CSS only, no script).
+        keep: it edits a saved field, so blank is fine and keeps it."""
         pattern, says = rule or ("", "")
         if callable(pattern):
             pattern = pattern(datetime.date.today())
+        if keep and rule is ANY:
+            says = "Type it, or leave it blank to keep it"
         if rule:
             more += f" pattern='{pattern}' title='{says}' aria-describedby={id}-r"
-        more += "" if "(optional)" in label or not rule else " required"
+        more += "" if "(optional)" in label or not rule or keep else " required"
         above = ""
         if failed and id == bad:   # the error sits right above the wrong box, so both are on the screen
             above, more = failed, more + " autofocus"
-        keys = {"card-number": "numeric", "card-cvv": "numeric", "contact-email": "email", "contact-phone": "tel"}.get(id)   # a phone's keyboard
+        keys = {"card-number": "numeric", "card-cvv": "numeric", "contact-email": "email", "contact-phone": "tel"}.get(f"{kind}-{name}")   # a phone's keyboard
         more += f" inputmode={keys}" if keys else " autocapitalize=characters" if name == "postcode" else ""
+        fill = {"address-line1": "address-line1", "address-line2": "address-line2", "address-town": "address-level2",
+                "address-postcode": "postal-code"}.get(f"{kind}-{name}", "off")   # the browser may fill in an address, and nothing else
+        slash, example = example == "MMYY", "Leave blank to keep it" if keep else example
         says = f"<small class=rule id={id}-r>{says}</small>" if rule else ""
         if secret:   # type=text, hidden by CSS: a password box can't be shown without a script. No spellcheck: some browsers send that text away
             return (f"{above}<div class=sec><label for={id}>{label}</label><input id={id} name={name} class=hid autocomplete=off autocapitalize=off autocorrect=off "
                     f"spellcheck=false placeholder='{example}'{more}>{says}"
                     f"<label class=show><input type=checkbox autocomplete=off aria-label='Show {label.lower()}'>Show</label></div>")
-        field = f"<input id={id} name={name} autocomplete=off placeholder='{example}'{more}>{says}"
-        if example == "MMYY":   # four digits; the slash is drawn by CSS
-            field = f"<div class=exp>{field.replace('<input', '<input inputmode=numeric maxlength=4')}</div>"
+        field = f"<input id={id} name={name} autocomplete={fill} placeholder='{example}'{more}>{says}"
+        if slash:   # four digits; the slash is drawn by CSS
+            field = f"<div class='exp{' keep' if keep else ''}'>{field.replace('<input', '<input inputmode=numeric maxlength=4')}</div>"
+        if keep and "(optional)" in label:
+            return (f"{above}<div class=sec><label for={id}>{label}</label>{field}<label class=show>"
+                    f"<input type=checkbox autocomplete=off name=clear-{name} value=yes aria-label='Remove the saved {label.split(' (')[0].lower()}'>Remove</label></div>")
         return f"{above}<label for={id}>{label}</label>{field}"
+
+    def boxes(kind, prefix, keep=False):
+        return "".join(box(f"{prefix}-{key}", key, label, example, rule, secret, kind=kind, keep=keep)
+                       for key, label, _, secret, example, rule in TYPES[kind]["fields"])
 
     def name_box(id, what, example, refill):
         return box(id, "name", f"Name for this {what}", example, (r".*[A-Za-z0-9].*", "Needs a letter or a digit"),
@@ -1261,10 +1281,9 @@ def details_page(note="", opened="", name="", kind="card", failed="", wrong=""):
         t = TYPES[kind]
         usual = name if name and kind == chosen else "" if t["example"] in details else t["example"]   # a free name, ready to use
         refill = f" value='{html.escape(usual, quote=True)}'" if usual else ""
-        rows = "".join(box(f"{kind}-{key}", key, label, example, rule, secret) for key, label, _, secret, example, rule in t["fields"])
         return (f"<form class='card add f-{kind}' method=post action=/add><input type=hidden name=kind value={kind}>"
                 + (f"<p class=hint>{t['hint']}</p>" if t.get("hint") else "")
-                + f"{name_box(f'{kind}-n', t['label'].lower(), t['example'], refill)}{rows}"
+                + f"{name_box(f'{kind}-n', t['label'].lower(), t['example'], refill)}{boxes(kind, kind)}"
                 + ("" if t.get("tap_only") else level("tap")) + f"<button class=go>Add {t['label'].lower()}</button></form>")
 
     def row(k, v):
@@ -1275,7 +1294,7 @@ def details_page(note="", opened="", name="", kind="card", failed="", wrong=""):
         return (f"<li><details name=rows{' open' if k == opened else ''}><summary><span class='ic {lv}'>{ICONS[lv]}</span>"
                 f"<span class=tt><b>{n.replace('-', ' ').capitalize()}</b>{slug}</span><span class='pill {lv}'>{lv.capitalize()}</span>{ICONS['chev']}</summary>"
                 f"<div class=body><form id={f} method=post action=/update><input type=hidden name=name value='{n}'>"
-                f"{box(f'v-{n}', 'value', 'New value', 'Leave blank to keep it', secret=True)}{level(lv, f)}<button class=go>Save</button></form>"
+                f"{box(f'e-{n}-value', 'value', 'New value', '', secret=True, keep=True)}{level(lv, f)}<button class=go>Save</button></form>"
                 f"<form class=del method=post action=/delete><input type=hidden name=name value='{n}'>"
                 f"<label class=sure><input type=checkbox name=confirm value=yes required> I'm sure</label><button>Delete</button></form></div></details></li>")
     chosen = kind if kind in TYPES else "text"
@@ -1414,6 +1433,9 @@ def ui_app():
                 if action is do_add:   # values never go back into the page, so say that they're gone
                     return details_page(name=f.get("name", ""), kind=f.get("kind", "text"), wrong=e.field,
                                         failed=f"<p class=err role=alert>{says}. Nothing you typed was kept, so fill in the form again.</p>")
+                if e.field:   # a row's box
+                    return details_page(opened=f["name"], wrong=e.field,
+                                        failed=f"<p class=err role=alert>{says}. Nothing was saved, so type your changes again.</p>")
                 return details_page(f"<p class=err role=alert>{says}</p>", f.get("name", ""))
             r = RedirectResponse("/", 303)   # so reloading the page can't send the form twice
             r.set_cookie("av_note", urllib.parse.quote(urllib.parse.urlencode({"m": note, "o": f.get("name", "")}), safe=""),
@@ -1433,6 +1455,9 @@ def ui_app():
         return f"Added {f['name']} ({f['level']})."
 
     def do_update(f):
+        if f.get("kind"):
+            set_item(f["kind"], f.get("name", ""), f, f.get("level", ""), edit=True)
+            return f"Updated {f['name']}."
         value = f.get("value") or None   # blank: keep the current value, change only the level
         set_detail(f.get("name", ""), f.get("level", ""), value, by="ui")
         return f"Updated {f['name']}: {'new value, ' if value else ''}{f['level']}."
