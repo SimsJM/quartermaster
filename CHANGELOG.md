@@ -11,9 +11,16 @@ All notable changes to Quartermaster are listed here. The format follows [Keep a
 - The till finds a pay button inside the payment provider's frame. New tests: that, card fields split over three frames, and a bank's 3-D Secure check.
 - After you tap Pay, the bot tells you how it ended: paid, not paid, or check the shop and your bank.
 - Scout can ask to press a button (`press` on `/ask`), such as "Add to basket".
+- The web page shows a greyed-out example in each box, and draws the slash in a card's expiry as you type four digits.
+- **Show** next to a sensitive box lets you check what you typed before you save it. A saved value still never comes back to the page.
+- Each box says what it needs while you type, and turns red if you leave it wrong. A card's check digit is still checked on save.
+- A **Contact** kind for your own name, email and phone: `{{contact.full_name}}`, `{{contact.email}}`, `{{contact.phone}}`.
+- If a save fails, the error shows at the form, with the cursor in the box that was wrong. A usual name, such as `shopping-card`, is filled in for you, and number boxes open a phone's number keyboard.
 
 ### Changed
 
+- The web page tidies a name instead of refusing it: "My Card" is saved as `my-card`. The box now says what the name is for.
+- The choice of what to add is a row of buttons, with Card, Address and Contact first. **Change password** moved from the bottom of the page to the top bar.
 - A till that stops before asking you now answers `not paid`, not `handover`. It never had the card, so a retry can't charge twice.
 - `/checkout` takes requests up to 5 MB, because a shop's stored state can be large.
 

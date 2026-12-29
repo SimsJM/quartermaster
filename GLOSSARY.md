@@ -5,7 +5,7 @@ The words Quartermaster uses in code, UI text, messages and docs. Use these; avo
 | Term | Meaning | Avoid |
 |---|---|---|
 | **Detail** | One item you keep in Quartermaster: a passport, a card, an address, a number plate. Has a name, a Level and a value. | secret, credential, entry |
-| **Kind** | What sort of Detail it is: card, passport, licence, address, or free text. Sets its fields and checks. | type (in UI text) |
+| **Kind** | What sort of Detail it is: card, address, contact, passport, licence, or free text. Sets its fields and checks. | type (in UI text) |
 | **Level** | How an agent may get a Detail: Open or Tap. | permission, tier |
 | **Open** | An agent may read it with `get_detail`; logged. | public |
 | **Tap** | Never given to an agent; filled into a message through its Placeholder, only after you tap Approve on Quartermaster's bot, each time. | protected |
