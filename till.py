@@ -16,11 +16,15 @@ Needs Playwright (`pip install playwright`); the browser itself runs elsewhere (
 import json, re, sys, time, urllib.parse
 
 PAY = re.compile(r"^\s*(pay\b(?!pal| later| in )|place (my )?order|buy now|complete (my )?(order|purchase|payment)|confirm (and pay|order|payment))", re.I)
-NOT_PAY = re.compile(r"paypal|apple pay|google pay|klarna|clearpay|express|link|pay later|pay in \d|gift card|pay\b.{0,20}\b(?:with|via|by|using)\b(?!.*\b(?:card|visa|mastercard)\b)", re.I)
-RECURRING = re.compile(r"per month|/\s?month|monthly|subscription|subscribe(?! (?:to|for)\b[^.£$€\n]{0,40}(?:newsletter|e-?mails?|offers|updates|mailing))|free trial|recurring|per year|/\s?year|annually|auto-?renew", re.I)
+NOT_PAY = re.compile(r"paypal|apple pay|google pay|klarna|clearpay|(?<!american )express|link|pay later|pay in \d|gift card|pay\b.{0,20}\b(?:with|via|by|using)\b(?!.*\b(?:card|visa|mastercard|amex|american express|stripe)\b)", re.I)
+RECURRING = re.compile(r"per (?:week|month|quarter|year|annum)|/\s?(?:mo|month|wk|week|yr|year)\b|monthly|annually|every (?:\w+ )?(?:week|month|quarter|year)s?\b"
+                       r"|\brenew(?:s|al|ed)\b|auto-?renew|recurring|free trial|subscription"
+                       r"|subscribe(?! (?:to|for)\b[^.£$€\n]{0,40}(?:newsletter|e-?mails?|mailing list))", re.I)
 AMOUNT = re.compile(r"([£$€])\s?(\d{1,3}(?:,\d{3})*(?:\.\d{2})|\d+\.\d{2})")
 # On the pay button, any price counts, with or without pennies or a symbol.
-PRICE = re.compile(r"(?:[£$€]|\b(?:GBP|EUR|USD))\s?(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*\.\d{2})|(\d[\d,]*)\s?(?:€|(?:GBP|EUR|USD|pounds)\b)", re.I)
+MONEY = r"£|€|\$|(?:GBP|EUR|USD|pounds)\b"
+PRICE = re.compile(rf"({MONEY})?\s?(\d[\d,]*(?:\.\d+)?)\s?({MONEY})?", re.I)
+SYMBOL = {"gbp": "£", "pounds": "£", "eur": "€", "usd": "$"}
 CURRENCY = {"£": "GBP", "€": "EUR", "$": "dollars (check which)"}
 SAVE = re.compile(r"save (my |this )?(card|payment|details|info)|remember (my |this )?card|securely save|click to pay|\blink\b.*(faster|checkout)", re.I)
 FIELDS = {   # how card inputs name themselves inside a provider's frame
@@ -32,7 +36,10 @@ POSTCODE = 'input[autocomplete="postal-code"], input[name="postal"], input[name=
 ANY_CARD = ", ".join(FIELDS.values())
 THREE_DS = re.compile(r"3d.?secure|3ds|three-?d-?s|/acs\b|\bacs\.", re.I)   # a bank's challenge frame (hCaptcha's "challenge" isn't one)
 DONE = re.compile(r"thank you|order (is )?confirmed|order number|payment (was )?successful|we.ve received your order", re.I)
-FAILED = re.compile(r"declin|fail|unsuccessful|not successful|refused|rejected|problem with|try again|(couldn|didn|wasn|hasn)['’]?t|(could|was|has|did) not", re.I)
+FAILED = re.compile(r"declin|unsuccessful|insufficient|went wrong|please wait|processing (?:your |the )?payment|try (?:again|another card)"
+                    r"|(?:unable to|can ?not|could not|can['’]?t|couldn['’]?t) (?:take|process|complete|authori[sz]e)"
+                    r"|\b(?:payment|card|transaction|order)\b[^.\n]{0,40}\b(?:fail|refused|rejected|error|cancell?ed"
+                    r"|(?:(?:was|has|could|did) not|(?:wasn|hasn|couldn|didn)['’]?t) (?:be |been )?(?:go|taken|processed|completed|successful|authori[sz]ed|accepted|placed))", re.I)
 
 
 # Runs in the browser's world, not the page's ("mw:"): there, a hostile page's scripts can redefine what this uses, so
@@ -66,6 +73,40 @@ def provider_of(h, providers):
     return next((p for p in providers if h == p or h.endswith("." + p)), None)
 
 
+def repeats(text):
+    """Whether it mentions paying again later. A newsletter's button that only says "Subscribe" doesn't count."""
+    if re.search(r"newsletter|mailing list", text, re.I):
+        text = re.sub(r"(?im)^\s*subscribe\s*$", "", text)
+    return bool(RECURRING.search(text))
+
+
+def totals_in(text):
+    """Every total the page shows, as (symbol, amount)."""
+    found, rows = set(), [row.strip() for row in text.splitlines() if row.strip()]
+    bare = [bool(AMOUNT.fullmatch(row)) for row in rows] + [False, False]
+    for i, row in enumerate(rows):
+        if not re.search(r"\btotal\b", row, re.I) or re.search(r"sub-?total", row, re.I):
+            continue
+        prices = AMOUNT.findall(row)
+        # The amount can be on the next line. Not if labels and amounts are in columns: then it's another row's.
+        if not prices and bare[i + 1] and not bare[i + 2] and not (i and re.search(
+                r"^(sub-?total|delivery|shipping|postage|vat|tax|discount)\b[^\d]*$", rows[i - 1], re.I)):
+            prices = AMOUNT.findall(rows[i + 1])
+        found |= {(symbol, amount.replace(",", "")) for symbol, amount in prices}
+    return found
+
+
+def another_price(words, symbol, amount):
+    """Whether a button's words show any other amount or currency than the total's."""
+    for before, number, after in PRICE.findall(words):
+        money = before or after
+        if not money and not re.search(r"\.\d{2}$", number):
+            continue   # "Pay for 2 items"
+        if float(number.replace(",", "")) != float(amount) or money and SYMBOL.get(money.lower(), money) != symbol:
+            return True
+    return False
+
+
 def read(page, providers, allow_http=False):
     """What the owner is asked about, read from the page itself. Stops rather than guess."""
     if urllib.parse.urlsplit(page.url).scheme != "https" and not allow_http:   # allow_http: tests only
@@ -82,10 +123,9 @@ def read(page, providers, allow_http=False):
     if page.main_frame.locator(f"{ANY_CARD}, input[autocomplete^='cc-'], input[name*='card' i]").count():
         raise Stop("card fields on the shop's own page, where every script on it can read them")
     text = page.locator("body").inner_text()
-    if any(RECURRING.search(t) for t in (text, *(f.locator("body").inner_text() for f in frames))):
+    if any(repeats(t) for t in (text, *(f.locator("body").inner_text() for f in frames))):
         raise Stop("the page mentions a subscription, trial or repeat payment")
-    totals = {(m[0], m[1].replace(",", "")) for line in text.splitlines() if re.search(r"\btotal\b", line, re.I) and not re.search(r"sub-?total", line, re.I)
-              for m in AMOUNT.findall(line)}
+    totals = totals_in(text)
     if len(totals) != 1:
         raise Stop("can't read one total on the page" if not totals else "the page shows more than one total")
     (symbol, amount), = totals
@@ -94,7 +134,7 @@ def read(page, providers, allow_http=False):
                if b.is_visible() and PAY.search(label(b)) and not NOT_PAY.search(label(b))]
     if len(buttons) != 1:
         raise Stop("no pay button" if not buttons else "more than one pay button")
-    if any(float("".join(p).replace(",", "")) != float(amount) for p in PRICE.findall(label(buttons[0]))):
+    if another_price(label(buttons[0]), symbol, amount):
         raise Stop("the pay button shows another amount than the total")
     return {"origin": host(page.url), "provider": names.pop(), "total": amount, "currency": CURRENCY[symbol]}, frames, buttons[0]
 

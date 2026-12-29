@@ -246,7 +246,7 @@ def selftest():
     except VaultError as e:
         assert "off" in str(e)
     shopper = {**bot, "checkout": {"enabled": True, "browsers": ["browser.test:3000"], "python": sys.executable, "till": fake}}
-    for bad in ({"ws": "ws://evil.test:3000/x"}, {"ws": "ws://browser.test:9999/x"}, {"engine": "__class__"}, {"url": "http://shop.example/"},
+    for bad in ({"ws": "ws://evil.test:3000/x"}, {"ws": "ws://browser.test:9999/x"}, {"engine": "__class__"}, {"engine": "chromium"}, {"url": "http://shop.example/"},
                 {"task": "a b"}, {"card": "home"}, {"card": "nope"}, {"version": 2}, {"url": "javascript:x"}, {"state": []}):
         try:
             checkout(shopper, {**hand, **bad})

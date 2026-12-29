@@ -12,6 +12,9 @@ except ImportError:
 
 TILL, SHOP = os.path.abspath(sys.argv[1]), os.path.join(os.path.dirname(os.path.abspath(__file__)), "till-shop")
 RESULTS = []
+spec = importlib.util.spec_from_file_location("till", TILL)
+code = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(code)
 
 
 class Shop(http.server.SimpleHTTPRequestHandler):
@@ -111,12 +114,36 @@ def swap_frame():
     return f"the shop moved the card frame to its own page after the approval, and got nothing ({second['stop']})"
 
 
+def words():
+    """What the till makes of a page's words, without a browser."""
+    for text in ("Then £9.99 every month. Renews automatically", "you subscribe to Coffee Club Plus with weekly updates, billed every 4 weeks",
+                 "£5/mo", "£5 per week", "Subscribe", "Subscribe to our offers box", "Start your free trial", "annual renewal"):
+        assert code.repeats(text), text
+    for text in ("Subscribe to our newsletter", "Newsletter\nyour@email\nSubscribe\n", "Made with renewable energy", "Subscribe for email offers"):
+        assert not code.repeats(text), text
+    for text in ("Payment failed. Your card was declined", "We were unable to take payment", "Processing your payment", "Your payment did not go through",
+                 "Your payment wasn't successful", "Order cancelled", "Something went wrong"):
+        assert code.FAILED.search(text), text
+    for text in ("If there is a problem with your order, contact us", "Didn't get an email?", "We're processing your order", "To cancel your order, call us",
+                 "Has your order not arrived?", "We couldn't be happier"):
+        assert not code.FAILED.search(text), text
+    one = {("£", "12.50")}
+    for text in ("Total £12.50", "Total\n\n£12.50\nPay now", "Subtotal\n£10.00\nDelivery\n£2.50\nTotal\n£12.50", "Total\t£12.50", "Order total (inc VAT)\n£12.50"):
+        assert code.totals_in(text) == one, text
+    for text in ("Subtotal\nDelivery\nTotal\n£10.00\n£2.50\n£12.50", "Subtotal\nTotal\n£10.00\nwith VAT\n£12.50", "Total\nsee below\n£12.50"):
+        assert code.totals_in(text) == set(), text   # labels and amounts in columns: which one is the total?
+    for text in ("Pay £12.50", "Pay now", "Pay 12.50 GBP", "Pay for 2 items", "Pay GBP 12.50"):
+        assert not code.another_price(text, "£", "12.50"), text
+    for text in ("Pay €12.50", "Pay £99", "Pay 12.50 EUR", "Pay £1250", "Pay 99.00", "Pay $12.50"):
+        assert code.another_price(text, "£", "12.50"), text
+    for text, ok in (("Pay with Stripe", True), ("Pay with American Express", True), ("Pay £12.50 with Revolut", False), ("Pay with gift card", False)):
+        assert bool(code.PAY.search(text) and not code.NOT_PAY.search(text)) is ok, text
+    return "subscriptions, totals, prices on buttons, failed payments"
+
+
 def page_tricks():
     """The till's check runs where the page's own scripts can't change it. The race itself is a matter of milliseconds."""
     from playwright.sync_api import Error, sync_playwright
-    spec = importlib.util.spec_from_file_location("till", TILL)
-    code = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(code)
     with sync_playwright() as pw:
         ctx = pw.firefox.connect(ws).new_context(no_viewport=True)
         page = ctx.new_page()
@@ -157,11 +184,12 @@ def stops(page, why, **kw):
 
 
 CASES = [no_confirmation, split, declined, polite_shop,   # first, as these wait 45 seconds for a confirmation
-         pay, deny, changes, steal_focus, pay_in_frame, swap_frame, page_tricks, quiet_bank,
+         words, pay, deny, changes, steal_focus, pay_in_frame, swap_frame, page_tricks, quiet_bank,
          functools.partial(stops, "frame-amount.html", "another amount", providers=("127.0.0.1",)),
          functools.partial(stops, "frame-monthly.html", "subscription", providers=("127.0.0.1",)),
          functools.partial(stops, "button-99.html", "another amount", providers=("127.0.0.1",)),
          functools.partial(stops, "button-gbp.html", "another amount", providers=("127.0.0.1",)),
+         functools.partial(stops, "button-euro.html", "another amount", providers=("127.0.0.1",)),
          functools.partial(stops, "button-revolut.html", "no pay button", providers=("127.0.0.1",)),
          functools.partial(stops, "two-buttons.html", "more than one pay button"),
          functools.partial(stops, "monthly.html", "subscription"),

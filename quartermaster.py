@@ -628,8 +628,8 @@ def checkout_request(cfg, req):
     parts = urllib.parse.urlsplit(ws)
     if parts.scheme not in ("ws", "wss") or parts.netloc not in c["browsers"]:   # host:port, set by the owner
         raise VaultError("ws isn't one of the browsers in checkout.browsers")
-    if req.get("engine", "firefox") not in ("firefox", "chromium", "webkit"):
-        raise VaultError("engine is firefox, chromium or webkit")
+    if req.get("engine", "firefox") != "firefox":   # in Chrome, a page's scripts can see what the till sets
+        raise VaultError("engine must be firefox (Camoufox)")
     if not (url.startswith("https://") or c["allow_http"] and url.startswith("http://")):
         raise VaultError("url isn't an https address")
     if not isinstance(req.get("state"), dict) or not isinstance(req["state"].get("cookies", []), list):

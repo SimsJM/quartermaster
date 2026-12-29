@@ -21,7 +21,7 @@ How a browsing server (Scout) hands a guest checkout to Quartermaster at the pay
 
 - `task`: letters, digits, `.`, `-` and `_`. One checkout per task, ever, also across restarts (kept in `/etc/quartermaster/checkouts`). A second request for the same task is refused.
 - `ws`: the Playwright browser server for this task's disposable browser. Its `host:port` must be listed in `checkout.browsers`.
-- `engine`: `firefox` (default), `chromium` or `webkit`.
+- `engine`: only `firefox`, the default. The browser must be Camoufox: it keeps the till's script out of the page's sight. In Chrome, a hostile page read the card number from it.
 - `state`: the task context's `storage_state()` (cookies and storage), so the till's own context carries the basket.
 - `card`: the name of a card Detail.
 
