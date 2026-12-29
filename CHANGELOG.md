@@ -27,9 +27,9 @@ All notable changes to Quartermaster are listed here. The format follows [Keep a
 - The till also reads the payment provider's frame for subscriptions, and stops if the pay button shows another amount than the total.
 - `/checkout` accepts only `engine: firefox`, and the browser must be Camoufox. In Chrome, a page's scripts can see what the till sets.
 - The till notices more ways to say "subscription", such as "every 4 weeks", "/mo" and "renews".
-- It reads a total that's on the line after the word "Total".
+- It reads a total that's on the line after the word "Total", and "To pay". If the pay button shows no price, it stops when the page shows a price above the total: some pages call a part of it "total".
 - The till also spots another amount or currency on the pay button, without pennies or with "GBP" too, and "£1,250" no longer differs from "£1250".
-- A declined payment with a "thank you" elsewhere on the page is no longer reported as paid.
+- A declined payment with a "thank you" elsewhere on the page is no longer reported as paid. A bare "thank you" isn't a confirmation.
 - A newsletter's "Subscribe to our offers" no longer stops a checkout. Buttons that pay by gift card or another wallet aren't pressed.
 - A till that hangs is ended after 390 seconds, so it can't block later checkouts.
 - "Thank you" words that were on the page before the click no longer count as a confirmation.

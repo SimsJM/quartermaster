@@ -17,14 +17,18 @@ import json, re, sys, time, urllib.parse
 
 PAY = re.compile(r"^\s*(pay\b(?!pal| later| in )|place (my )?order|buy now|complete (my )?(order|purchase|payment)|confirm (and pay|order|payment))", re.I)
 NOT_PAY = re.compile(r"paypal|apple pay|google pay|klarna|clearpay|(?<!american )express|link|pay later|pay in \d|gift card|pay\b.{0,20}\b(?:with|via|by|using)\b(?!.*\b(?:card|visa|mastercard|amex|american express|stripe)\b)", re.I)
-RECURRING = re.compile(r"per (?:week|month|quarter|year|annum)|/\s?(?:mo|month|wk|week|yr|year)\b|monthly|annually|every (?:\w+ )?(?:week|month|quarter|year)s?\b"
+EVERY = r"(?:day|week|fortnight|month|quarter|year)"
+RECURRING = re.compile(rf"per (?:week|month|quarter|year|annum)|/\s?(?:mo|month|wk|week|yr|year)\b|monthly|annually|(?:every|each) (?:\w+ )?(?:week|fortnight|month|quarter|year)s?\b"
+                       rf"|every \d+ {EVERY}s?|[£$€]\s?[\d.,]+\s?(?:(?:a|per|each|every) {EVERY}|p/?[mwy]\b|weekly|yearly)|(?:billed|charged|paid|pay|renews?) (?:weekly|yearly)"
+                       r"|(?:weekly|yearly) (?:plan|payment|membership|charge)|(?:until you|at any time|any ?time)\W+cancel|cancel (?:at )?any ?time"
                        r"|\brenew(?:s|al|ed)\b|auto-?renew|recurring|free trial|subscription"
                        r"|subscribe(?! (?:to|for)\b[^.£$€\n]{0,40}(?:newsletter|e-?mails?|mailing list))", re.I)
-AMOUNT = re.compile(r"([£$€])\s?(\d{1,3}(?:,\d{3})*(?:\.\d{2})|\d+\.\d{2})")
-# On the pay button, any price counts, with or without pennies or a symbol.
-MONEY = r"£|€|\$|(?:GBP|EUR|USD|pounds)\b"
-PRICE = re.compile(rf"({MONEY})?\s?(\d[\d,]*(?:\.\d+)?)\s?({MONEY})?", re.I)
-SYMBOL = {"gbp": "£", "pounds": "£", "eur": "€", "usd": "$"}
+AMOUNT = re.compile(r"([£$€])\s?(\d{1,3}(?:,\d{3})*(?:\.\d{2})|\d+\.\d{2})(?![.,]?\d)")   # not the start of "€1.250,00"
+TOTAL = re.compile(r"\b(?:total|to pay|(?:amount|balance) due|payable)\b", re.I)
+NOT_TOTAL = re.compile(r"sub-?total|\bexcl|total (?:savings?|saved|discounts?|vat|tax)", re.I)
+OFFER = re.compile(r"(?:over|above|was|rrp|spend|save|worth|up to|orders of)\W*$", re.I)   # "Free delivery over £50"
+MONEY = re.compile(r"£|€|\$|(?<![a-z])(?:GBP|EUR|USD|CHF|SEK|NOK|DKK|PLN|CAD|AUD|NZD|JPY|pounds|euros|dollars)(?![a-z])", re.I)
+SYMBOL = {"gbp": "£", "pounds": "£", "eur": "€", "euros": "€", "usd": "$", "dollars": "$"}
 CURRENCY = {"£": "GBP", "€": "EUR", "$": "dollars (check which)"}
 SAVE = re.compile(r"save (my |this )?(card|payment|details|info)|remember (my |this )?card|securely save|click to pay|\blink\b.*(faster|checkout)", re.I)
 FIELDS = {   # how card inputs name themselves inside a provider's frame
@@ -35,10 +39,12 @@ FIELDS = {   # how card inputs name themselves inside a provider's frame
 POSTCODE = 'input[autocomplete="postal-code"], input[name="postal"], input[name="postalCode"]'
 ANY_CARD = ", ".join(FIELDS.values())
 THREE_DS = re.compile(r"3d.?secure|3ds|three-?d-?s|/acs\b|\bacs\.", re.I)   # a bank's challenge frame (hCaptcha's "challenge" isn't one)
-DONE = re.compile(r"thank you|order (is )?confirmed|order number|payment (was )?successful|we.ve received your order", re.I)
-FAILED = re.compile(r"declin|unsuccessful|insufficient|went wrong|please wait|processing (?:your |the )?payment|try (?:again|another card)"
+# Not a bare "thank you": a footer can say that under "Payment declined".
+DONE = re.compile(r"(?:thank you|thanks) for (?:your |the )?(?:order|purchase|payment)|order (?:is |has been |was )?(?:confirmed|placed|received|complete)|order (?:number|ref)"
+                  r"|payment (?:was |is )?(?:successful|received|complete)|(?:have|['’]ve) received your (?:order|payment)", re.I)
+FAILED = re.compile(r"declin|unsuccessful|insufficient|went wrong|please wait|problem with your payment|(?:authentication|verification) failed|processing (?:your |the )?payment|try (?:again|another card)"
                     r"|(?:unable to|can ?not|could not|can['’]?t|couldn['’]?t) (?:take|process|complete|authori[sz]e)"
-                    r"|\b(?:payment|card|transaction|order)\b[^.\n]{0,40}\b(?:fail|refused|rejected|error|cancell?ed"
+                    r"|\b(?:payment|card|transaction|order)\b[^.\n]{0,40}\b(?:fail|expired|not (?:completed?|accepted|successful|authori[sz]ed|taken|processed)|refused|rejected|error|cancell?ed"
                     r"|(?:(?:was|has|could|did) not|(?:wasn|hasn|couldn|didn)['’]?t) (?:be |been )?(?:go|taken|processed|completed|successful|authori[sz]ed|accepted|placed))", re.I)
 
 
@@ -85,26 +91,39 @@ def totals_in(text):
     found, rows = set(), [row.strip() for row in text.splitlines() if row.strip()]
     bare = [bool(AMOUNT.fullmatch(row)) for row in rows] + [False, False]
     for i, row in enumerate(rows):
-        if not re.search(r"\btotal\b", row, re.I) or re.search(r"sub-?total", row, re.I):
-            continue
-        prices = AMOUNT.findall(row)
-        # The amount can be on the next line. Not if labels and amounts are in columns: then it's another row's.
-        if not prices and bare[i + 1] and not bare[i + 2] and not (i and re.search(
-                r"^(sub-?total|delivery|shipping|postage|vat|tax|discount)\b[^\d]*$", rows[i - 1], re.I)):
-            prices = AMOUNT.findall(rows[i + 1])
-        found |= {(symbol, amount.replace(",", "")) for symbol, amount in prices}
+        if TOTAL.search(row) and not NOT_TOTAL.search(row):
+            # The amount can be on the next line. If more follow, labels and amounts are in columns: it's another row's.
+            prices = AMOUNT.findall(row) or (AMOUNT.findall(rows[i + 1]) if bare[i + 1] and not bare[i + 2] else [])
+            found |= {(symbol, amount.replace(",", "")) for symbol, amount in prices}
     return found
 
 
-def another_price(words, symbol, amount):
-    """Whether a button's words show any other amount or currency than the total's."""
-    for before, number, after in PRICE.findall(words):
-        money = before or after
-        if not money and not re.search(r"\.\d{2}$", number):
-            continue   # "Pay for 2 items"
-        if float(number.replace(",", "")) != float(amount) or money and SYMBOL.get(money.lower(), money) != symbol:
-            return True
-    return False
+def on_button(words, totals):
+    """Which total a pay button names, or None if it shows no price. Any other number on it is a reason to stop."""
+    words = re.sub(r"\b\d+ items?\b|\bending (?:in )?\d{4}\b", "", words)
+    numbers = {float(n.replace(",", "")) for n in re.findall(r"\d[\d,]*(?:\.\d+)?", words)}
+    money = {SYMBOL.get(m.lower(), m) for m in MONEY.findall(words)}
+    if not numbers and not money:
+        return None
+    named = {t for t in totals if numbers == {float(t[1])} and money <= {t[0]}}
+    if len(named) != 1:
+        raise Stop("the pay button shows another amount than the total")
+    return named.pop()
+
+
+def the_total(text, words):
+    """The one total to ask the owner about. A page can call a part of it "total", so anything unclear is a stop."""
+    totals = totals_in(text)
+    if not totals:
+        raise Stop("can't read one total on the page")
+    if named := on_button(words, totals):
+        return named
+    if len(totals) != 1:
+        raise Stop("the page shows more than one total")
+    (symbol, amount), = totals
+    if any(float(m[2].replace(",", "")) > float(amount) and not OFFER.search(text[max(0, m.start() - 15):m.start()]) for m in AMOUNT.finditer(text)):
+        raise Stop("the page shows a price above the total, and the pay button doesn't say which it is")
+    return symbol, amount
 
 
 def read(page, providers, allow_http=False):
@@ -125,17 +144,12 @@ def read(page, providers, allow_http=False):
     text = page.locator("body").inner_text()
     if any(repeats(t) for t in (text, *(f.locator("body").inner_text() for f in frames))):
         raise Stop("the page mentions a subscription, trial or repeat payment")
-    totals = totals_in(text)
-    if len(totals) != 1:
-        raise Stop("can't read one total on the page" if not totals else "the page shows more than one total")
-    (symbol, amount), = totals
     # The provider's own frame can hold the pay button too, as Worldpay's and Opayo's do.
     buttons = [b for f in [page.main_frame, *frames] for b in f.get_by_role("button").all()   # includes <input type=submit>
                if b.is_visible() and PAY.search(label(b)) and not NOT_PAY.search(label(b))]
     if len(buttons) != 1:
         raise Stop("no pay button" if not buttons else "more than one pay button")
-    if another_price(label(buttons[0]), symbol, amount):
-        raise Stop("the pay button shows another amount than the total")
+    symbol, amount = the_total(text, label(buttons[0]))
     return {"origin": host(page.url), "provider": names.pop(), "total": amount, "currency": CURRENCY[symbol]}, frames, buttons[0]
 
 
