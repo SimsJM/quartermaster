@@ -117,7 +117,7 @@ def swap_frame():
 def words():
     """What the till makes of a page's words, without a browser."""
     for text in ("Then £9.99 every month. Renews automatically", "you subscribe to Coffee Club Plus with weekly updates, billed every 4 weeks",
-                 "£5/mo", "£5 per week", "£9.99 a month until you cancel", "each month", "every 28 days", "£5 p/m", "£5 weekly", "billed yearly", "Cancel anytime", "Subscribe", "Subscribe to our offers box", "Start your free trial", "annual renewal"):
+                 "£5/mo", "£5 per week", "£9.99 a month until you cancel", "each month", "every 28 days", "£5 p/m", "£5 weekly", "billed yearly", "Cancel anytime", "per 4 weeks", "£5/mth", "9.99 GBP a month", "Subscribe", "Subscribe to our offers box", "Start your free trial", "annual renewal"):
         assert code.repeats(text), text
     for text in ("Subscribe to our newsletter", "Newsletter\nyour@email\nSubscribe\n", "Made with renewable energy", "Delivered in a week", "Open every day", "Our weekly deals", "Subscribe for email offers"):
         assert not code.repeats(text), text
@@ -128,8 +128,10 @@ def words():
     for text in ("If there is a problem with your order, contact us", "Didn't get an email?", "We're processing your order", "To cancel your order, call us",
                  "Has your order not arrived?", "We couldn't be happier"):
         assert not code.FAILED.search(text), text
-    assert not code.DONE.search("Thank you for shopping with us")
-    for text in ("Thank you for your order", "Your order is confirmed", "Order number 1234", "We've received your order", "Payment successful"):
+    for text in ("Thank you for shopping with us", "Order number 4411. Payment was not approved", "Order received. Payment pending", "Order received. Awaiting payment",
+                 "Order received. We haven't been able to take payment"):
+        assert not code.DONE.search(text) or code.FAILED.search(text), text
+    for text in ("Thank you for your order", "Your order is confirmed", "We've received your order", "Payment successful"):
         assert code.DONE.search(text) and not code.FAILED.search(text), text
     def total(text, button="Pay now"):
         try:
@@ -137,15 +139,18 @@ def words():
         except code.Stop:
             return None
     for text in ("Total £12.50", "Total\n\n£12.50\nPay now", "Subtotal\n£10.00\nDelivery\n£2.50\nTotal\n£12.50", "Total\t£12.50", "Order total (inc VAT)\n£12.50",
-                 "Total £12.50\nFree delivery over £50.00", "Was £20.00\nTotal £12.50", "Total savings £5.00\nTo pay £12.50", "Total excl. VAT £10.42\nTotal £12.50"):
+                 "Total £12.50\nFree delivery over £50.00", "Was £20.00\nTotal £12.50", "Total savings £5.00\nTo pay £12.50", "Total excl. VAT £10.42\nTotal £12.50",
+                 "Total £12.50 (includes £2.08 VAT)", "Subtotal £15.00\nDiscount -£2.50\nTotal £12.50", "Subtotal\n£15.00\nVoucher\n-£2.50\nTotal\n£12.50"):
         assert total(text) == "£12.50", text
     for text in ("Subtotal\nDelivery\nTotal\n£10.00\n£2.50\n£12.50", "Subtotal\nTotal\n£10.00\nwith VAT\n£12.50", "Total\nsee below\n£12.50",
                  "Total £20.00\nDelivery £4.99\nTo pay £24.99", "Total £20.00\nDelivery £4.99\nYou will be charged £24.99", "Total: €1.250,00",
-                 "Items\nGift wrap\nTotal\n£20.00\nFree\n£22.00", "Total £12.50\nTotal £15.00", "£12.50"):
+                 "Items\nGift wrap\nTotal\n£20.00\nFree\n£22.00", "Total £12.50\nTotal £15.00", "£12.50",
+                 "VAT total £4.17\nTotal £25", "Delivery total £4.99\nOrder total £25", "Total £4.17\nYou pay GBP 25", "Total £4.17\nYou pay 25 GBP",
+                 "Subtotal £15.00\nTotal £12.50", "Items\nDiscount\nTotal\n£15.00\n-£2.50\n£12.50"):
         assert total(text) is None, text   # which one is the total?
     assert total("Total £20.00\nDelivery £4.99\nTo pay £24.99", "Pay £24.99") == "£24.99", "the button settles it"
     assert total("Total £20.00\nDelivery £4.99\nGrand sum £24.99", "Pay £24.99") is None
-    for text in ("Pay £12.50", "Pay now", "PAY 12.50 GBP", "Pay for 2 items", "Pay GBP12.50", "Pay £12.50 with card ending 4242"):
+    for text in ("Pay £12.50", "Pay now", "PAY 12.50 GBP", "Pay for 2 items", "Pay GBP12.50", "Pay £12.50 with card ending 4242", "Pay £12.50 (inc. £2.08 VAT)"):
         assert total("Total £12.50", text) == "£12.50", text
     for text in ("Pay €12.50", "Pay £99", "Pay 12.50 EUR", "Pay £1250", "Pay 99", "Pay $12.50", "Pay GBP99", "Pay EUR12.50", "Pay CHF 99", "Pay £12.50 then £9"):
         assert total("Total £12.50", text) is None, text

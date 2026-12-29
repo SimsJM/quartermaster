@@ -18,16 +18,18 @@ import json, re, sys, time, urllib.parse
 PAY = re.compile(r"^\s*(pay\b(?!pal| later| in )|place (my )?order|buy now|complete (my )?(order|purchase|payment)|confirm (and pay|order|payment))", re.I)
 NOT_PAY = re.compile(r"paypal|apple pay|google pay|klarna|clearpay|(?<!american )express|link|pay later|pay in \d|gift card|pay\b.{0,20}\b(?:with|via|by|using)\b(?!.*\b(?:card|visa|mastercard|amex|american express|stripe)\b)", re.I)
 EVERY = r"(?:day|week|fortnight|month|quarter|year)"
-RECURRING = re.compile(rf"per (?:week|month|quarter|year|annum)|/\s?(?:mo|month|wk|week|yr|year)\b|monthly|annually|(?:every|each) (?:\w+ )?(?:week|fortnight|month|quarter|year)s?\b"
-                       rf"|every \d+ {EVERY}s?|[£$€]\s?[\d.,]+\s?(?:(?:a|per|each|every) {EVERY}|p/?[mwy]\b|weekly|yearly)|(?:billed|charged|paid|pay|renews?) (?:weekly|yearly)"
+RECURRING = re.compile(rf"per (?:\d+ )?(?:week|month|quarter|year|annum)s?\b|/\s?(?:mo|mth|month|wk|week|yr|year)\b|monthly|annually|(?:every|each) (?:\w+ )?(?:week|fortnight|month|quarter|year)s?\b"
+                       rf"|every \d+ {EVERY}s?|(?:[£$€]\s?[\d.,]+|\d\s?(?:GBP|EUR|USD))\s?(?:(?:a|per|each|every) {EVERY}|p/?[mwy]\b|weekly|yearly)|(?:billed|charged|paid|pay|renews?) (?:weekly|yearly)"
                        r"|(?:weekly|yearly) (?:plan|payment|membership|charge)|(?:until you|at any time|any ?time)\W+cancel|cancel (?:at )?any ?time"
                        r"|\brenew(?:s|al|ed)\b|auto-?renew|recurring|free trial|subscription"
                        r"|subscribe(?! (?:to|for)\b[^.£$€\n]{0,40}(?:newsletter|e-?mails?|mailing list))", re.I)
 AMOUNT = re.compile(r"([£$€])\s?(\d{1,3}(?:,\d{3})*(?:\.\d{2})|\d+\.\d{2})(?![.,]?\d)")   # not the start of "€1.250,00"
 TOTAL = re.compile(r"\b(?:total|to pay|(?:amount|balance) due|payable)\b", re.I)
-NOT_TOTAL = re.compile(r"sub-?total|\bexcl|total (?:savings?|saved|discounts?|vat|tax)", re.I)
+NOT_TOTAL = re.compile(r"sub-?total|\bexcl|total (?:savings?|saved|discounts?|vat|tax)|(?:vat|tax|delivery|shipping|postage|discounts?|savings?|items?) total", re.I)
+WITH_VAT = re.compile(r"\(\s*inc[^)\n]*\b(?:vat|tax)\b[^)\n]*\)", re.I)   # "Total £24.99 (includes £4.17 VAT)"
 OFFER = re.compile(r"(?:over|above|was|rrp|spend|save|worth|up to|orders of)\W*$", re.I)   # "Free delivery over £50"
 MONEY = re.compile(r"£|€|\$|(?<![a-z])(?:GBP|EUR|USD|CHF|SEK|NOK|DKK|PLN|CAD|AUD|NZD|JPY|pounds|euros|dollars)(?![a-z])", re.I)
+ANY_PRICE = re.compile(rf"(?:{MONEY.pattern})\s?(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*(?:\.\d+)?)\s?(?:{MONEY.pattern})", re.I)
 SYMBOL = {"gbp": "£", "pounds": "£", "eur": "€", "euros": "€", "usd": "$", "dollars": "$"}
 CURRENCY = {"£": "GBP", "€": "EUR", "$": "dollars (check which)"}
 SAVE = re.compile(r"save (my |this )?(card|payment|details|info)|remember (my |this )?card|securely save|click to pay|\blink\b.*(faster|checkout)", re.I)
@@ -40,11 +42,11 @@ POSTCODE = 'input[autocomplete="postal-code"], input[name="postal"], input[name=
 ANY_CARD = ", ".join(FIELDS.values())
 THREE_DS = re.compile(r"3d.?secure|3ds|three-?d-?s|/acs\b|\bacs\.", re.I)   # a bank's challenge frame (hCaptcha's "challenge" isn't one)
 # Not a bare "thank you": a footer can say that under "Payment declined".
-DONE = re.compile(r"(?:thank you|thanks) for (?:your |the )?(?:order|purchase|payment)|order (?:is |has been |was )?(?:confirmed|placed|received|complete)|order (?:number|ref)"
+DONE = re.compile(r"(?:thank you|thanks) for (?:your |the )?(?:order|purchase|payment)|order (?:is |has been |was )?(?:confirmed|placed|received|complete)"
                   r"|payment (?:was |is )?(?:successful|received|complete)|(?:have|['’]ve) received your (?:order|payment)", re.I)
-FAILED = re.compile(r"declin|unsuccessful|insufficient|went wrong|please wait|problem with your payment|(?:authentication|verification) failed|processing (?:your |the )?payment|try (?:again|another card)"
+FAILED = re.compile(r"declin|unsuccessful|insufficient|went wrong|please wait|pending|awaiting payment|been able to|not charged|blocked|problem with your payment|(?:authentication|verification) failed|processing (?:your |the )?payment|try (?:again|another card)"
                     r"|(?:unable to|can ?not|could not|can['’]?t|couldn['’]?t) (?:take|process|complete|authori[sz]e)"
-                    r"|\b(?:payment|card|transaction|order)\b[^.\n]{0,40}\b(?:fail|expired|not (?:completed?|accepted|successful|authori[sz]ed|taken|processed)|refused|rejected|error|cancell?ed"
+                    r"|\b(?:payment|card|transaction|order)\b[^.\n]{0,40}\b(?:fail|expired|not (?:completed?|accepted|approved?|successful|authori[sz]ed|taken|processed)|refused|rejected|error|cancell?ed"
                     r"|(?:(?:was|has|could|did) not|(?:wasn|hasn|couldn|didn)['’]?t) (?:be |been )?(?:go|taken|processed|completed|successful|authori[sz]ed|accepted|placed))", re.I)
 
 
@@ -89,7 +91,7 @@ def repeats(text):
 def totals_in(text):
     """Every total the page shows, as (symbol, amount)."""
     found, rows = set(), [row.strip() for row in text.splitlines() if row.strip()]
-    bare = [bool(AMOUNT.fullmatch(row)) for row in rows] + [False, False]
+    bare = [bool(AMOUNT.fullmatch(row.lstrip("-−– "))) for row in rows] + [False, False]
     for i, row in enumerate(rows):
         if TOTAL.search(row) and not NOT_TOTAL.search(row):
             # The amount can be on the next line. If more follow, labels and amounts are in columns: it's another row's.
@@ -113,6 +115,7 @@ def on_button(words, totals):
 
 def the_total(text, words):
     """The one total to ask the owner about. A page can call a part of it "total", so anything unclear is a stop."""
+    text, words = WITH_VAT.sub("", text), WITH_VAT.sub("", words)
     totals = totals_in(text)
     if not totals:
         raise Stop("can't read one total on the page")
@@ -121,7 +124,9 @@ def the_total(text, words):
     if len(totals) != 1:
         raise Stop("the page shows more than one total")
     (symbol, amount), = totals
-    if any(float(m[2].replace(",", "")) > float(amount) and not OFFER.search(text[max(0, m.start() - 15):m.start()]) for m in AMOUNT.finditer(text)):
+    # With a discount, the subtotal is above the total.
+    fine = re.compile(OFFER.pattern + (r"|sub-?total\W*$" if re.search(r"discount|voucher|promo|coupon|% off", text, re.I) else ""), re.I)
+    if any(float((m[1] or m[2]).replace(",", "")) > float(amount) and not fine.search(text[max(0, m.start() - 15):m.start()]) for m in ANY_PRICE.finditer(text)):
         raise Stop("the page shows a price above the total, and the pay button doesn't say which it is")
     return symbol, amount
 
