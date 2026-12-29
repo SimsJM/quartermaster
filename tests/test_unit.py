@@ -73,7 +73,9 @@ def selftest():
                                    ("card", "expiry", ("1226", "0830", "0127", "1246"), ("1126", "1330", "0026", "083", "2030")),
                                    ("card", "cvv", ("123", "1234"), ("12", "12a", "12345")), ("card", "postcode", ("sw1a 1aa", "D4"), ("", "x", "x" * 11)),
                                    ("passport", "expiry", ("14/03/2031", "1-3-2031", "14.03.2031"), ("14/03/31", "32/01/2031", "14/13/2031")),
-                                   ("licence", "number", ("SMITH801010A99AB", "smith 801010"), ("abc", "a_b_c_d_e")), ("address", "town", ("Bristol",), ("", "  "))):
+                                   ("licence", "number", ("SMITH801010A99AB", "smith 801010"), ("abc", "a_b_c_d_e")), ("address", "town", ("Bristol",), ("", "  ")),
+                                   ("contact", "email", ("a.b+c@example.co.uk", " a@example.com "), ("a@example", "a b@example.com", "example.com", "a@@example.com")),
+                                   ("contact", "phone", ("07700 900123", "+44 (0)20 7946 0018", "(020) 7946-0018"), ("12345", "07700 90012x", "1" * 16))):
         rule = next(f[5][0] for f in TYPES[kind]["fields"] if f[0] == field)
         rule = rule(T) if callable(rule) else rule
         check = next(f[2] for f in TYPES[kind]["fields"] if f[0] == field)
@@ -81,6 +83,14 @@ def selftest():
             assert re.fullmatch(rule, v) and check(v, T), (kind, field, v)
         for v in bad:
             assert not re.fullmatch(rule, v), (kind, field, v)
+    phone, email = (next(f[2] for f in TYPES["contact"]["fields"] if f[0] == k) for k in ("phone", "email"))
+    assert phone("+44 (0)20 7946 0018", T) == "+442079460018" and phone("(020) 7946-0018", T) == "02079460018" and email(" a@example.com ", T) == "a@example.com"
+    for check, bad in ((phone, "12345"), (phone, "07700 90012x"), (phone, ""), (email, "a@example"), (email, "a b@example.com"), (email, "")):
+        try:
+            check(bad, T)
+            raise AssertionError(f"{bad!r} must be refused")
+        except VaultError:
+            pass
     c = load(DETAILS)["shop"]
     assert c["level"] == "tap" and c["value"] == {"number": "4111111111111111", "expiry": "08/30", "cvv": "123", "postcode": "SW1A 1AA", "holder": "A Person"}
     for attempt in (lambda: set_detail("shop", "open"), lambda: set_detail("shop", "tap", "x"), lambda: set_item("card", "shop", card(), today=T)):

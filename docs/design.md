@@ -38,11 +38,11 @@ Linear and Vercel's precision, with a dark green accent. Compact 15px system typ
 | Piece | What it is |
 |---|---|
 | Logo | The Q-tick: a heavy Q whose tail is a tick, one colour in `currentColor` (`ICONS['brand']`). Files: `logo-mark.svg`, `logo.svg`. Also the tab icon (`FAVICON`, a data URL; the CSP allows `img-src data:` for it). |
-| Top bar | Sticky, frosted (`backdrop-filter`). Q-tick mark + name on the left, Sign out on the right. Only on the details page. |
+| Top bar | Sticky, frosted (`backdrop-filter`). Q-tick mark + name on the left, Change password and Sign out on the right. Only on the details page. |
 | Solo card | Sign in, new password, password set, signed out, not allowed. `page()` wraps any body that doesn't start with `<header` in `<main class=solo>` with the lock mark above. Heading says what happened, one quiet line under it, then the form in a card or one green link. |
 | New password | The code (mono, spaced), new password with "12 characters or more." under it, "Type it again", Set password, then a quiet "Back". |
 | Not allowed | The two forbidden pages: heading "Not allowed", one line on why and what to do, and "Open Quartermaster" when the address is fine. |
-| Details page | No intro text: heading, then the list, then Add a detail, then a quiet "Send a code to change password" at the very bottom (it sends a Telegram code at once, so it stays out of thumb's way). |
+| Details page | No intro text: heading, then the list, then Add: a row of buttons for the Kind, then its form. |
 | Detail row | One `<details name=rows>` per detail (one open at a time) in a single bordered list. Closed: lock icon (open padlock = open, closed = tap), readable name ("Driving licence"), the slug in mono when it has a dash, level pill, chevron. Open: New value (blank keeps it), level switch, Save, then the delete line. After a save or an error, that row comes back open. |
 | Level switch | A segmented control of two radios named `level`; the chosen segment lifts. The line under it shows the chosen level's meaning (CSS `:has`): this is the only place the meanings are spelled out. Rows use the `form=` attribute. |
 | Delete | A small red-accent "I'm sure" checkbox (the `confirm` field, `required`). Delete is muted text until it is ticked, then a red button. |

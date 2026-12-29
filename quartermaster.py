@@ -382,6 +382,21 @@ def _postcode(v, today):
     return v
 
 
+def _email(v, today):
+    v = (v or "").strip()
+    if len(v) > 100 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s.]+", v):
+        raise VaultError("isn't an email address, such as alex@example.com")
+    return v
+
+
+def _phone(v, today):
+    v = re.sub(r"^(\+\d+)\(0\)", r"\1", re.sub(r"[\s.-]", "", v or ""))   # +44 (0)20 is +44 20
+    v = re.sub(r"[()]", "", v)
+    if not re.fullmatch(r"\+?[0-9]{7,15}", v):
+        raise VaultError("is 7 to 15 digits, with or without a + first")
+    return v
+
+
 def _months_left(today):
     """The browser's rule for the expiry box: four digits, from this month to 20 years on."""
     y = today.year % 100
@@ -417,6 +432,16 @@ TYPES = {
                         ("cvv", "Security code", _code(3, 4, "the 3 or 4 digits on the back"), True, "123", (r"[0-9]{3,4}", "3 or 4 digits")),
                         ("postcode", "Billing postcode", _postcode, False, "SW1A 1AA", POSTCODE), ("holder", "Name on card (optional)", _optional(_text(60)), False, "Alex Smith", (r".{0,60}", "60 characters at most"))],
              "show": lambda v: f"Card ending {v['number'][-4:]} · expires {v['expiry']}"},
+    "address": {"label": "Address", "example": "home-address",
+                "fields": [("line1", "Address line 1", _text(80), False, "12 High Street", ANY), ("line2", "Address line 2 (optional)", _optional(_text(80)), False, "Flat 3", (r".{0,80}", "80 characters at most")),
+                           ("town", "Town or city", _text(60), False, "Bristol", ANY), ("postcode", "Postcode", _postcode, False, "SW1A 1AA", POSTCODE)],
+                "show": lambda v: f"Address · {v['town']}"},
+    "contact": {"label": "Contact", "example": "contact",
+                "hint": "Your own name, email and phone, for shops and forms.",
+                "fields": [("full_name", "Full name", _text(80), False, "Alex Smith", ANY),
+                           ("email", "Email", _email, False, "alex@example.com", (r"\s*[^@\s]+@[^@\s]+\.[^@\s.]+\s*", "An email address, such as alex@example.com")),
+                           ("phone", "Phone", _phone, False, "07700 900123", (r"\s*\+?[ .\(\)\-]*([0-9][ .\(\)\-]*){7,15}", "7 to 15 digits, with or without a + first"))],
+                "show": lambda v: f"Contact · {v['full_name']}"},
     "passport": {"label": "Passport", "example": "passport",
                  "fields": [("number", "Passport number", _code(5, 20, "letters and digits, as printed"), True, "510234567", PRINTED),
                             ("expiry", "Expiry date (DD/MM/YYYY)", _date, False, "DD/MM/YYYY", DAY), ("nationality", "Nationality", _text(40), False, "British", ANY),
@@ -426,10 +451,6 @@ TYPES = {
                 "fields": [("number", "Licence number", _code(5, 20, "letters and digits, as printed"), True, "SMITH801010A99AB", PRINTED),
                            ("expiry", "Expiry date (DD/MM/YYYY)", _date, False, "DD/MM/YYYY", DAY)],
                 "show": lambda v: f"Driving licence · expires {v['expiry']}"},
-    "address": {"label": "Address", "example": "home-address",
-                "fields": [("line1", "Address line 1", _text(80), False, "12 High Street", ANY), ("line2", "Address line 2 (optional)", _optional(_text(80)), False, "Flat 3", (r".{0,80}", "80 characters at most")),
-                           ("town", "Town or city", _text(60), False, "Bristol", ANY), ("postcode", "Postcode", _postcode, False, "SW1A 1AA", POSTCODE)],
-                "show": lambda v: f"Address · {v['town']}"},
 }
 
 
@@ -1124,13 +1145,17 @@ STYLE = ('*{box-sizing:border-box}'
          '.add input:not([type=hidden],[type=checkbox],[type=radio]):user-invalid{border-color:var(--bad)}'
          '.solo .back a{display:inline;margin:1rem 0 0;padding:0;background:none;color:var(--mute);font-weight:500}'
          '.out button,.bar button{border:0;background:none;color:var(--mute);min-height:36px;padding:.4rem .6rem}'
-         '.out button:hover,.bar button:hover{color:var(--ink)}.bar nav{display:flex;gap:.25rem}'
+         '.out button:hover,.bar button:hover{color:var(--ink)}.bar nav{display:flex;gap:.25rem}.bar button{white-space:nowrap}@media(max-width:370px){.bar{padding:.6rem .5rem}.bar .brand{font-size:.9em;gap:.3rem}.bar nav{gap:0}.bar button{padding:.4rem .3rem;font-size:.85em}}'
          ':root{color-scheme:light dark;--fs:15px;--w:38rem;--h1:1.75rem;--r:12px;--ri:8px;--bg:#fbfbfa;--card:#fff;--raised:#fff;--field:#fff;--ink:#18181b;--mute:#6b6b70;--line:#ececea;--line2:#e2e2df;--fill:#f2f2f0;--fill2:#d9d9d6;--hover:#fafaf9;--acc:#17603d;--on:#fff;--accsoft:#e6f2eb;--acctext:#145535;--ring:rgba(23,96,61,.2);--danger:#dc2626;--barbg:rgba(251,251,250,.8);--shadow:0 0 0 1px var(--line2),0 1px 2px rgba(0,0,0,.04);--btnshadow:inset 0 1px 0 rgba(255,255,255,.2),0 1px 2px rgba(0,0,0,.2);--okbg:#ebf7ee;--ok:#18663a;--badbg:#fdecea;--bad:#b42318}'
          'h1{font-weight:640;letter-spacing:-.03em}.list summary{min-height:50px}'
          '@media(prefers-color-scheme:dark){:root{--bg:#09090b;--card:#111113;--raised:#2c2c32;--field:#0c0c0e;--ink:#ededef;--mute:#8b8b93;--line:#1f1f23;--line2:#2a2a30;--fill:#18181c;--fill2:#33333a;--hover:#151518;--acc:#2b7a52;--on:#fff;--accsoft:#13251b;--acctext:#86d3a8;--ring:rgba(61,154,106,.3);--danger:#e5484d;--barbg:rgba(9,9,11,.7);--shadow:0 0 0 1px var(--line2),inset 0 1px 0 rgba(255,255,255,.04);--okbg:#0f2417;--ok:#6fd394;--badbg:#2a1012;--bad:#ff8e8e}'
          'body{background:radial-gradient(40rem 16rem at 50% -8rem,rgba(43,122,82,.22),transparent 70%) no-repeat,var(--bg)}}'
-         '.kinds{display:flex;flex-wrap:wrap;gap:.4rem;margin:0 0 1rem}.kinds label{cursor:pointer}'
-         '@supports selector(:has(a)){' + "".join(f".adder:not(:has(#k-{k}:checked))>.f-{k}{{display:none}}" for k in ("text", "card", "passport", "licence", "address")) + '}')
+         '.kinds{display:flex;flex-wrap:wrap;gap:.5rem;margin:0 0 1rem}'
+         '.kinds label{position:relative;flex:1 0 30%;display:grid;place-items:center;min-height:44px;margin:0;padding:.4rem;border:1px solid var(--line2);border-radius:var(--ri);background:var(--raised);color:var(--mute);font-weight:600;cursor:pointer}'
+         '.kinds input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}.kinds label:hover{color:var(--ink)}'
+         '.kinds label:has(:checked){background:var(--accsoft);border-color:var(--acc);color:var(--acctext)}'
+         '.kinds label:has(:focus-visible){outline:2px solid var(--acc);outline-offset:1px}'
+         '@supports selector(:has(a)){' + "".join(f".adder:not(:has(#k-{k}:checked))>.f-{k}{{display:none}}" for k in ("text", *TYPES)) + '}')
 
 ICONS = {   # inline SVG only (CSP allows no image files)
     'brand': "<svg width=22 height=22 viewBox='0 0 32 32' aria-hidden=true fill=none stroke=currentColor stroke-width=4.5 stroke-linecap=round stroke-linejoin=round><mask id=qk maskUnits=userSpaceOnUse x=0 y=0 width=32 height=32><rect width=32 height=32 fill=#fff /><path d='M16 21l4.5 4.5l9-9' stroke=#000 stroke-width=10 /></mask><circle cx=14 cy=14 r=10 stroke-width=4.5 mask=url(#qk) /><path d='M16 21l4.5 4.5l9-9'/></svg>",   # the Q-tick: logo.svg, logo-mark.svg
@@ -1178,13 +1203,14 @@ def reset_page(note="", status=200):
                 "<p class=back><a href=/>Back</a></p>", status)
 
 
-def details_page(note="", opened="", name="", kind="text", failed="", wrong=""):
+def details_page(note="", opened="", name="", kind="card", failed="", wrong=""):
     """Create, update and delete. Read stops at names and levels: values are never sent back to the browser.
     opened: the row to show open (the one just changed). name: refills Add's name after an error (never the value).
-    failed: the error from Add, shown at its form; wrong: the box to put the cursor in."""
+    failed: the error from Add; wrong: the field it's about, if known (else the name)."""
     say = {"open": "An agent gets it at once.", "tap": "An agent never sees it. It's filled into a message only after you tap Approve on Quartermaster's Telegram bot."}
 
     details = load(DETAILS)
+    bad = "n" if kind not in TYPES else f"{kind}-{wrong or 'n'}"
 
     def level(chosen, form=""):   # a segmented control of two radios; CSS shows the chosen one's meaning
         fa = f" form={form}" if form else ""
@@ -1212,17 +1238,20 @@ def details_page(note="", opened="", name="", kind="text", failed="", wrong=""):
         if rule:
             more += f" pattern='{pattern}' title='{says}' aria-describedby={id}-r"
         more += "" if "(optional)" in label or not rule else " required"
-        more += " autofocus" if wrong and id == f"{kind}-{wrong}" else ""
-        more += " inputmode=numeric" if "[0-9]" in pattern and "/" not in pattern else " autocapitalize=characters" if name == "postcode" else ""
+        above = ""
+        if failed and id == bad:   # the error sits right above the wrong box, so both are on the screen
+            above, more = failed, more + " autofocus"
+        keys = {"card-number": "numeric", "card-cvv": "numeric", "contact-email": "email", "contact-phone": "tel"}.get(id)   # a phone's keyboard
+        more += f" inputmode={keys}" if keys else " autocapitalize=characters" if name == "postcode" else ""
         says = f"<small class=rule id={id}-r>{says}</small>" if rule else ""
         if secret:   # type=text, hidden by CSS: a password box can't be shown without a script. No spellcheck: some browsers send that text away
-            return (f"<div class=sec><label for={id}>{label}</label><input id={id} name={name} class=hid autocomplete=off autocapitalize=off autocorrect=off "
+            return (f"{above}<div class=sec><label for={id}>{label}</label><input id={id} name={name} class=hid autocomplete=off autocapitalize=off autocorrect=off "
                     f"spellcheck=false placeholder='{example}'{more}>{says}"
                     f"<label class=show><input type=checkbox autocomplete=off aria-label='Show {label.lower()}'>Show</label></div>")
         field = f"<input id={id} name={name} autocomplete=off placeholder='{example}'{more}>{says}"
         if example == "MMYY":   # four digits; the slash is drawn by CSS
             field = f"<div class=exp>{field.replace('<input', '<input inputmode=numeric maxlength=4')}</div>"
-        return f"<label for={id}>{label}</label>{field}"
+        return f"{above}<label for={id}>{label}</label>{field}"
 
     def name_box(id, what, example, refill):
         return box(id, "name", f"Name for this {what}", example, (r".*[A-Za-z0-9].*", "Needs a letter or a digit"),
@@ -1251,17 +1280,16 @@ def details_page(note="", opened="", name="", kind="text", failed="", wrong=""):
                 f"<label class=sure><input type=checkbox name=confirm value=yes required> I'm sure</label><button>Delete</button></form></div></details></li>")
     chosen = kind if kind in TYPES else "text"
     refill = f" value='{html.escape(name, quote=True)}'" if name and chosen == "text" else ""
-    picks = [("text", "Detail")] + [(k, t["label"]) for k, t in TYPES.items()]
+    picks = [(k, t["label"]) for k, t in TYPES.items()] + [("text", "Other")]
     picker = ("<div class=kinds role=radiogroup aria-label='What are you adding?'>"
               + "".join(f"<label><input type=radio name=pick id=k-{k}{' checked' if k == chosen else ''}>{lbl}</label>" for k, lbl in picks) + "</div>")
     rows = ("<ul class=list>" + "".join(row(k, v) for k, v in sorted(details.items())) + "</ul>") if details \
         else "<p class=empty>Nothing here yet. Add the first detail below.</p>"
     return page("Quartermaster", f"<header class=bar><span class=brand>{ICONS['brand']}Quartermaster</span><nav>"
-                f"<form method=post action=/logout><button>Sign out</button></form></nav></header><main>{note}<h1>Your details</h1>"
-                f"{rows}<h2>Add</h2>{failed}<div class=adder>{picker}<form class='card add f-text' method=post action=/add><input type=hidden name=kind value=text>"
-                f"{name_box('n', 'detail', 'email', refill)}"
-                f"{box('v', 'value', 'Value', 'Hidden as you type', ANY, True)}{level('tap')}<button class=go>Add detail</button></form>" + "".join(add_form(k) for k in TYPES) + "</div>"
-                "<form method=post action=/forgot class=out><button>Send a code to change password</button></form></main>")
+                f"<form method=post action=/forgot><button>Change password</button></form><form method=post action=/logout><button>Sign out</button></form></nav></header><main>{note}<h1>Your details</h1>"
+                f"{rows}<h2>Add</h2><div class=adder>{picker}<form class='card add f-text' method=post action=/add><input type=hidden name=kind value=text>"
+                f"{name_box('n', 'detail', 'number-plate', refill)}"
+                f"{box('v', 'value', 'Value', 'Hidden as you type', ANY, True)}{level('tap')}<button class=go>Add detail</button></form>" + "".join(add_form(k) for k in TYPES) + "</div></main>")
 
 
 def ui_app():

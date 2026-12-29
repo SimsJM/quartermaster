@@ -106,9 +106,9 @@ assert "Deleted passport" in body and "passport" not in V.load(V.DETAILS)
 print("update: blank value keeps it, a new one replaces it, never echoed; delete needs 'sure'")
 
 s, body, _, _ = req("GET", "/", cookie=COOKIE)
-for k in ("text", "card", "passport", "licence", "address"):
+for k in ("text", "card", "address", "contact", "passport", "licence"):
     assert f"id=k-{k}" in body and f"f-{k}" in body, k
-assert "id=k-text checked" in body and ":has(#k-card:checked)" in body
+assert "id=k-card checked" in body and ":has(#k-card:checked)" in body
 assert "<script" not in body and "type=password" not in body and "placeholder='MMYY'" in body
 hidden = re.findall(r"<div class=sec>.*?</div>", body)
 assert len(hidden) == 6 and all("class=hid" in h and "spellcheck=false" in h and "aria-label='Show " in h and " checked" not in h for h in hidden), hidden
@@ -118,13 +118,13 @@ for k, t in V.TYPES.items():
 assert body.count("class=rule") == body.count(" pattern=") == 2 + sum(1 + len(t["fields"]) for t in V.TYPES.values()), "each box says its own rule"
 assert body.count("inputmode=numeric") == 3, "card number, expiry and security code"
 print("boxes: secret ones start hidden, each with its own Show; examples are greyed out")
-print("add: a picker with one form per kind (Detail, Card, Passport, Driving licence, Address)")
+print("add: a picker with one form per kind (Card, Address, Contact, Passport, Driving licence, Other)")
 CARD = {"kind": "card", "name": "shop-card", "number": "4111 1111 1111 1111", "expiry": "0830", "cvv": "737", "postcode": "sw1a 1aa", "holder": ""}
 s, body, _, _ = req("POST", "/add", {**CARD, "number": "4111 1111 1111 1112"}, cookie=COOKIE)
 assert "id=k-card checked" in body, "after an error, the card form stays open"
 number = re.search(r"<input id=card-number [^>]*>", body)[0]
 assert body.count(" autofocus") == 1 and "autofocus" in number and "inputmode=numeric" in number, "the cursor goes to the wrong box"
-assert body.index("<h2>Add") < body.index("check the digits") < body.index("Nothing you typed was kept") < body.index("class=adder"), "the error is at the form"
+assert body.index("id=card-n ") < body.index("check the digits") < body.index("Nothing you typed was kept") < body.index("id=card-number ") and body.count("role=alert") == 1, "the error is above the wrong box"
 assert "4111" not in body and "SW1A 1AA" in body and "sw1a" not in body, "only the name comes back"
 assert "check the digits" in body and "shop-card" not in V.load(V.DETAILS), body[-500:]
 s, body, _, _ = req("POST", "/add", CARD, cookie=COOKIE)
@@ -137,6 +137,11 @@ assert V.load(V.DETAILS)["shop-card"]["level"] == "tap"
 s, body, _, _ = req("POST", "/delete", {"name": "shop-card", "confirm": "yes"}, cookie=COOKIE)
 assert "shop-card" not in V.load(V.DETAILS)
 print("card: invalid refused; added; page shows only last 4 and expiry; can't be made open; delete works")
+s, body, _, _ = save("/add", {"kind": "contact", "name": "contact", "full_name": "Alex Smith", "email": "alex@example.com", "phone": "07700 900123", "level": "tap"})
+assert V.load(V.DETAILS)["contact"]["value"] == {"full_name": "Alex Smith", "email": "alex@example.com", "phone": "07700900123"}
+assert "Contact · Alex Smith" in body and "value='alex@" not in body and "07700900123" not in body, "the page shows the name only"
+assert body.index("action=/forgot") < body.index("</header>"), "Change password is in the top bar"
+print("contact: checked, saved, and only the name is shown")
 s, body, _, _ = req("POST", "/add", {"kind": "passport", "name": "passport2", "number": "123456789", "expiry": "14/03/2031",
                                      "nationality": "British", "holder": "", "level": "open"}, cookie=COOKIE)
 assert "Name as printed" in body and "passport2" not in V.load(V.DETAILS), "a missing field is refused"
