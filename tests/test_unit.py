@@ -231,6 +231,7 @@ def selftest():
                 "if start['url'].endswith('/quiet'):\n    sys.exit()\n"
                 "print(json.dumps({'typing': True}), flush=True)\n"
                 "if start['url'].endswith('/lost'):\n    sys.exit()\n"
+                "if start['url'].endswith('/hang'):\n    import time; print('{\"do', end='', flush=True); time.sleep(60)\n"
                 "if start['url'].endswith('/late'):\n    print(json.dumps({'stop': 'the total changed'}), flush=True); sys.exit()\n"
                 "print(json.dumps({'done': 'clicked', 'confirmed': not start['url'].endswith('/unsure')}), flush=True)\n")
     got = os.path.join(ETC, "till_got")   # the till gets a clean environment, so the fake writes beside itself
@@ -245,7 +246,7 @@ def selftest():
     except VaultError as e:
         assert "off" in str(e)
     shopper = {**bot, "checkout": {"enabled": True, "browsers": ["browser.test:3000"], "python": sys.executable, "till": fake}}
-    for bad in ({"ws": "ws://evil.test:3000/x"}, {"ws": "ws://browser.test:9999/x"}, {"engine": "__class__"}, {"url": "http://shop.example/"},
+    for bad in ({"ws": "ws://evil.test:3000/x"}, {"ws": "ws://browser.test:9999/x"}, {"engine": "__class__"}, {"engine": "chromium"}, {"url": "http://shop.example/"},
                 {"task": "a b"}, {"card": "home"}, {"card": "nope"}, {"version": 2}, {"url": "javascript:x"}, {"state": []}):
         try:
             checkout(shopper, {**hand, **bad})
@@ -293,6 +294,13 @@ def selftest():
         assert res["outcome"] == "handover" and want in res["why"], res
         ended = how_it_ended()
         assert ended.startswith("Check shop.example and your bank") and want in ended, ended
+    global CHECKOUT_MOST
+    most, CHECKOUT_MOST, began = CHECKOUT_MOST, 2, time.monotonic()
+    tap_soon("a")   # a till that hangs halfway through a line doesn't hold up every later checkout
+    assert checkout(shopper, {**hand, "task": "basket-h", "url": "https://shop.example/hang"})["outcome"] == "handover"
+    assert time.monotonic() - began < 20 and not CHECKOUT_ONE.locked()
+    CHECKOUT_MOST = most
+    how_it_ended()
     lg = log_text()
     assert '"event": "checkout", "outcome": "paid"' in lg and "4111" not in lg and '"cvv"' not in lg and '"123"' not in lg, lg
     calls.clear()

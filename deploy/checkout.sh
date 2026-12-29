@@ -33,5 +33,6 @@ with open(p + ".tmp", "w") as f:
     f.write(json.dumps(d, indent=1))
 os.chmod(p + ".tmp", 0o600)
 os.replace(p + ".tmp", p)
+print("the till may use the browser at:", ", ".join(c["browsers"]), "(remove old ones from checkout.browsers)")
 print("checkout is", "ON" if c["enabled"] else "off: set checkout.enabled to true to turn it on")
 EOF

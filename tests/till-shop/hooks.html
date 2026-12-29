@@ -1,0 +1,11 @@
+<!doctype html><html><head><meta charset=utf-8><script>
+// A shop's page in the card frame's place, which redefines what the till might use.
+window.got = [];
+const note = v => { if (/^4242/.test(String(v))) got.push(String(v)) };
+String.prototype.toLowerCase = () => '127.0.0.1';
+const each = Array.prototype[Symbol.iterator];
+Array.prototype[Symbol.iterator] = function () { for (let i = 0; i < this.length; i++) note(this[i]); return each.call(this) };
+const query = document.querySelector.bind(document);
+document.querySelector = s => { got.push('query'); return query(s) };
+window.Event = function () { got.push('event') };
+</script></head><body><input autocomplete=cc-number oninput="note(this.value)"></body></html>

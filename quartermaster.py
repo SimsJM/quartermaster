@@ -599,6 +599,7 @@ CHECKOUT = {"enabled": False, "browsers": [], "python": "", "till": "", "user": 
             "providers": ["js.stripe.com", "adyen.com", "braintreegateway.com", "checkout.com", "worldpay.com",
                           "opayo.co.uk", "sagepay.com", "barclaycard.co.uk"]}
 CHECKOUT_ONE = threading.Lock()   # one checkout at a time
+CHECKOUT_MOST = 390   # seconds a till may live: longer than its waits add up to, shorter than Scout waits
 SYMBOL = {"GBP": "£", "EUR": "€"}
 
 
@@ -627,8 +628,8 @@ def checkout_request(cfg, req):
     parts = urllib.parse.urlsplit(ws)
     if parts.scheme not in ("ws", "wss") or parts.netloc not in c["browsers"]:   # host:port, set by the owner
         raise VaultError("ws isn't one of the browsers in checkout.browsers")
-    if req.get("engine", "firefox") not in ("firefox", "chromium", "webkit"):
-        raise VaultError("engine is firefox, chromium or webkit")
+    if req.get("engine", "firefox") != "firefox":   # in Chrome, a page's scripts can see what the till sets
+        raise VaultError("engine must be firefox (Camoufox)")
     if not (url.startswith("https://") or c["allow_http"] and url.startswith("http://")):
         raise VaultError("url isn't an https address")
     if not isinstance(req.get("state"), dict) or not isinstance(req["state"].get("cookies", []), list):
@@ -658,7 +659,7 @@ def checkout(cfg, req):
     if not CHECKOUT_ONE.acquire(blocking=False):
         log("checkout", outcome="busy", agent=agent)
         return {**out, "outcome": "not paid", "why": "another checkout is running"}
-    till = None
+    till = watchdog = None
     try:
         with open(f"{ETC}/checkouts", "a") as f:
             f.write(task + "\n")
@@ -672,6 +673,9 @@ def checkout(cfg, req):
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env, cwd="/", **who)
         except (KeyError, OSError) as e:
             raise VaultError(f"the till can't start ({type(e).__name__}): check checkout in config.json") from None
+        watchdog = threading.Timer(CHECKOUT_MOST, till.kill)   # a till that hangs mid-line ends too: read as "lost"
+        watchdog.daemon = True
+        watchdog.start()
         def tell(msg):
             with contextlib.suppress(OSError):   # a till that has gone shows as "lost" when it's read
                 till.stdin.write(json.dumps(msg) + "\n")
@@ -729,6 +733,8 @@ def checkout(cfg, req):
                 except subprocess.TimeoutExpired:
                     till.kill()
                     till.wait()
+            if watchdog:
+                watchdog.cancel()
         finally:
             CHECKOUT_ONE.release()
 

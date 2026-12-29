@@ -20,8 +20,8 @@ How a browsing server (Scout) hands a guest checkout to Quartermaster at the pay
 ```
 
 - `task`: letters, digits, `.`, `-` and `_`. One checkout per task, ever, also across restarts (kept in `/etc/quartermaster/checkouts`). A second request for the same task is refused.
-- `ws`: the Playwright browser server for this task's disposable browser. Its `host:port` must be listed in `checkout.browsers`. It must be started with `main_world_eval=True` (Camoufox): the till sets card values inside the provider's frame, without the keyboard.
-- `engine`: `firefox` (default), `chromium` or `webkit`.
+- `ws`: the Playwright browser server for this task's disposable browser. Its `host:port` must be listed in `checkout.browsers`.
+- `engine`: only `firefox`, the default. The browser must be Camoufox: it keeps the till's script out of the page's sight. In Chrome, a hostile page read the card number from it.
 - `state`: the task context's `storage_state()` (cookies and storage), so the till's own context carries the basket.
 - `card`: the name of a card Detail.
 
@@ -30,9 +30,9 @@ Quartermaster believes none of the page's details from this request. Its till re
 ## What happens
 
 1. The till opens **its own context** in that browser with `state`, and loads `url`. A Playwright client sees only its own contexts, so the browsing server can't see the till's tab.
-2. It stops without asking anyone (outcome `not paid`, as it never had the card) if the page isn't https, is a provider's hosted page, has card fields outside a listed provider's frame or on the shop's own page, mentions a subscription or trial (there or in the provider's frame), shows no single total, has no single pay button, or shows another amount on it. The button can be on the shop's page or in the provider's frame with the card fields.
+2. It stops without asking anyone (outcome `not paid`, as it never had the card) if the page isn't https, is a provider's hosted page, has card fields outside a listed provider's frame or on the shop's own page, mentions a subscription or trial (there or in the provider's frame), shows no single total, has no single pay button, or shows another amount on it. If the button shows no price, it also stops when the page shows a price above the total. The button can be on the shop's page or in the provider's frame with the card fields.
 3. Otherwise the owner gets one message on Quartermaster's bot: the shop, the provider, the total and currency as shown, and the card's name and last 4, with Pay and Deny buttons. No answer in 2 minutes means no. While Quartermaster is locked, the request gets 423.
-4. After Pay, the till re-reads the page and stops if anything changed. It unticks any box that would save the card at the shop, sets the card's values on the provider's own fields, checking the frame's host at that moment (never by typing: keys go wherever the focus is, and a shop script can move it), checks they landed there, re-reads again, unticks again, and clicks the pay button **once**.
+4. After Pay, the till re-reads the page and stops if anything changed. It unticks any box that would save the card at the shop, sets the card's values on the provider's own fields, checking the frame's host at that moment, out of reach of the page's own scripts (never by typing: keys go wherever the focus is, and a shop script can move it), checks they landed there, re-reads again, unticks again, and clicks the pay button **once**.
 5. **Cut the browsing server off now.** As soon as it sends the request, it should close its own connection to the browser (and the browser's own host should drop it: Scout's browser process does), and not touch the browser again until it gets the answer.
 
 ## The answer
