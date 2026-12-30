@@ -93,12 +93,26 @@ def selftest():
             pass
     c = load(DETAILS)["shop"]
     assert c["level"] == "tap" and c["value"] == {"number": "4111111111111111", "expiry": "08/30", "cvv": "123", "postcode": "SW1A 1AA", "holder": "A Person"}
-    for attempt in (lambda: set_detail("shop", "open"), lambda: set_detail("shop", "tap", "x"), lambda: set_item("card", "shop", card(), today=T)):
+    for attempt in (lambda: set_detail("shop", "open"), lambda: set_detail("shop", "tap", "x"), lambda: set_item("card", "shop", card(), today=T),
+                    lambda: set_item("card", "nope", {"cvv": "999"}, today=T, edit=True), lambda: set_item("passport", "shop", {"nationality": "Irish"}, today=T, edit=True),
+                    lambda: set_item("card", "plate", card(), today=T, edit=True), lambda: set_item("card", "shop", {"clear-cvv": "yes"}, today=T, edit=True)):
         try:
             attempt()
-            raise AssertionError("a card must not be changed in place")
+            raise AssertionError("a card must not be opened, replaced, or edited as another kind or name")
         except VaultError:
             pass
+    assert load(DETAILS)["shop"] == c and load(DETAILS)["plate"] == {"value": "AB12 CDE", "level": "open"} and "nope" not in load(DETAILS)
+    # an edit: blank keeps, a bad field changes nothing, and a card stays tap
+    LATER = dt.date(2031, 1, 5)   # the card has expired by then
+    set_item("card", "shop", {"cvv": "999", "number": " "}, level="open", today=LATER, edit=True)
+    assert load(DETAILS)["shop"] == {**c, "value": {**c["value"], "cvv": "999"}}, "only the typed field changes, whatever level is sent"
+    try:
+        set_item("card", "shop", {"number": "5555 5555 5555 4444", "expiry": "0830"}, today=LATER, edit=True)
+        raise AssertionError("a typed expiry in the past must be refused")
+    except VaultError as e:
+        assert e.field == "expiry" and "5555" not in str(e) and load(DETAILS)["shop"]["value"]["number"] == "4111111111111111", "all or nothing"
+    set_item("card", "shop", {"holder": "", "clear-holder": "yes"}, today=T, edit=True)
+    assert load(DETAILS)["shop"]["value"] == {**c["value"], "cvv": "999", "holder": ""}, "an optional field can be emptied"
     assert summary("card", c["value"], T) == "Card ending 1111 · expires 08/30"
     try:
         set_item("passport", "passport2", {"number": "123456789", "expiry": "31/02/2031", "nationality": "British", "holder": "A Person"}, today=T)
@@ -445,6 +459,13 @@ def selftest():
     assert all(n in load(DETAILS) for n in names), "a concurrent save was lost"
     for n in names:
         remove_detail(n)
+    set_item("address", "race", {"line1": "1 High St", "town": "Leeds", "postcode": "LS1 1AA"}, level="open")
+    new = {"line1": "2 Low St", "line2": "Flat 1", "town": "York", "postcode": "YO1 1AA"}   # four edits of one Detail at once
+    threads = [threading.Thread(target=set_item, args=("address", "race", {k: v}, "open"), kwargs={"edit": True}) for k, v in new.items()]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert load(DETAILS)["race"]["value"] == new, "a concurrent edit was lost"
+    remove_detail("race")
     with contextlib.redirect_stdout(io.StringIO()):
         cli(["lock"])   # a CLI process ends at once: its lock must be witnessed before it returns
         with open(LOG, "rb") as f:

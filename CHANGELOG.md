@@ -16,6 +16,8 @@ All notable changes to Quartermaster are listed here. The format follows [Keep a
 - Each box says what it needs while you type, and turns red if you leave it wrong. A card's check digit is still checked on save.
 - A **Contact** kind for your own name, email and phone: `{{contact.full_name}}`, `{{contact.email}}`, `{{contact.phone}}`.
 - If a save fails, the error shows at the form, with the cursor in the box that was wrong. A usual name, such as `shopping-card`, is filled in for you, and number boxes open a phone's number keyboard.
+- **Change a saved card, address, contact, passport or licence in its row**, without deleting it. The boxes start empty: type only what changed, and a blank box keeps what's saved. **Remove** empties an optional one. If anything is wrong, nothing is saved.
+- The browser can fill in an address for you, in the address boxes only.
 
 ### Changed
 
